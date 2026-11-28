@@ -1,0 +1,1 @@
+{"batch":[{"op":"patch","path":"src/views/HomePage.vue","sha256":"1165e804b021abf6cdbaeaade2946ca6b0583c761062b882040da6ce2e591c09","old":"</ion-content>","new":"<div id=\"v5-revision\">V8 revision</div>\n</ion-content>"},{"op":"build"},{"op":"deploy"},{"op":"http","revision":"V8 revision"},{"op":"screenshot"},{"op":"logcat"},{"op":"export"},{"op":"shutdown"}]}
