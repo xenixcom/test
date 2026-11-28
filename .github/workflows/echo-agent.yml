@@ -19,7 +19,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           data=$(printf '{"run":"%s","status":"started"}' "$GITHUB_RUN_ID" | base64 -w0)
-          gh api --method PUT repos/xenixcom/test/contents/echo-agent-started-5.json -f branch=experiment/echo-app -f message='V5 run identity' -f content="$data"
+          gh api --method PUT repos/xenixcom/test/contents/echo-agent-started-6.json -f branch=experiment/echo-app -f message='V6 run identity' -f content="$data"
       - uses: actions/download-artifact@v4
         with:
           name: Echo-android-evidence
@@ -77,16 +77,8 @@ jobs:
               return {'run':run,'boot_id':adb('shell','cat','/proc/sys/kernel/random/boot_id'),'uptime':adb('shell','cat','/proc/uptime')}
           adb('install',str(next(Path('previous').rglob('app-debug.apk'))))
           adb('shell','am','start','-W','-n','io.ionic.echo/.MainActivity')
-          publish('echo-agent-ready-5.json',identity())
-          deadline=time.monotonic()+480
-          for n in range(1,11):
-              while time.monotonic()<deadline:
-                  r=subprocess.run(['gh','api',root+f'echo-agent/{run}/command-{n}.json?ref='+branch],capture_output=True,text=True)
-                  if r.returncode==0: break
-                  time.sleep(5)
-              else: break
-              cmd=json.loads(base64.b64decode(json.loads(r.stdout)['content']))
-              op=cmd.get('op')
+          publish('echo-agent-ready-6.json',identity())
+          for n,op in enumerate(['build','modify','build','deploy','verify','shutdown'],1):
               result=identity()
               result['op']=op
               project=next(Path('starter').rglob('capacitor.config.ts')).parent
@@ -100,9 +92,8 @@ jobs:
                       old=page.read_text()
                       marker='id="v5-revision"'
                       if marker in old: raise RuntimeError('already modified')
-                      if '</template>' not in old: raise RuntimeError('template missing')
-                      new=old.replace('</template>', '<ion-text id="v5-revision">V5 revision</ion-text>\n</template>',1)
-                      if 'IonText' not in new: new=new.replace('<ion-text id="v5-revision">V5 revision</ion-text>', '<div id="v5-revision">V5 revision</div>')
+                      if '</ion-content>' not in old: raise RuntimeError('ion-content missing')
+                      new=old.replace('</ion-content>', '<div id="v5-revision">V5 revision</div>\n</ion-content>',1)
                       page.write_text(new)
                       result['before']=hashlib.sha256(old.encode()).hexdigest()
                       result['after']=hashlib.sha256(new.encode()).hexdigest()
@@ -153,6 +144,7 @@ jobs:
                   result['ok']=True
               except Exception as e: result.update(ok=False,error=str(e))
               publish(f'echo-agent/{run}/result-{n}.json',result)
+              if not result['ok']: raise RuntimeError(op+' failed: '+result['error'])
               if op=='shutdown': break
           PY
       - uses: reactivecircus/android-emulator-runner@v2
