@@ -4,9 +4,8 @@ on:
     branches: [experiment/echo-app]
     paths: ['.github/workflows/echo-tunnel.yml']
 permissions:
-  contents: read
+  contents: write
   actions: read
-  checks: write
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -81,7 +80,8 @@ jobs:
                       url=m.group(0)
                       print('TUNNEL_URL='+url,flush=True)
                       with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f: f.write(url+'\\n')
-                      subprocess.run(['gh','api','--method','POST','repos/xenixcom/test/check-runs','-f','name=Echo temporary endpoint','-f','head_sha='+os.environ['GITHUB_SHA'],'-f','status=completed','-f','conclusion=success','-f','output[title]=Temporary Echo endpoint','-f','output[summary]='+url],check=True)
+                      import base64
+                      subprocess.run(['gh','api','--method','PUT','repos/xenixcom/test/contents/echo-tunnel-endpoint.txt','-f','branch=experiment/echo-app','-f','message=Publish temporary Echo endpoint','-f','content='+base64.b64encode((url+'\\n').encode()).decode()],check=True)
                       time.sleep(600)
                   finally:
                       tunnel.terminate()
