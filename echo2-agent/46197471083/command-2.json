@@ -1,0 +1,33 @@
+{
+  "batch": [
+    {
+      "op": "patch",
+      "path": "src/views/HomePage.vue",
+      "sha256": "821e50b228c55c53684b2bec94bd804fc86504ab3ecf677e3175d55bee38f55c",
+      "old": "        <ion-item><ion-label>Port: 8080</ion-label></ion-item>",
+      "new": "        <ion-item><ion-label>Port: 8080</ion-label></ion-item>\n        <ion-item><ion-label id=\"v5-revision\">Echo2 Remote Revision 1</ion-label></ion-item>"
+    },
+    {
+      "op": "build"
+    },
+    {
+      "op": "deploy"
+    },
+    {
+      "op": "http",
+      "revision": "Echo2 Remote Revision 1"
+    },
+    {
+      "op": "screenshot"
+    },
+    {
+      "op": "logcat"
+    },
+    {
+      "op": "export"
+    },
+    {
+      "op": "shutdown"
+    }
+  ]
+}
