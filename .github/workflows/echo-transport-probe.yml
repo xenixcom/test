@@ -1,0 +1,23 @@
+name: Echo transport probe
+on:
+  push:
+    branches: [experiment/echo-app]
+    paths: ['.github/workflows/echo-transport-probe.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Decode and verify synthetic ZIP
+        run: |
+          echo 'UEsDBBQAAAAAAK15fF3HZIpJFQAAABUAAAAJAAAAcHJvYmUudHh0RWNobyB0cmFuc3BvcnQgcHJvYmUKUEsBAhQDFAAAAAAArXl8XcdkikkVAAAAFQAAAAkAAAAAAAAAAAAAAIABAAAAAHByb2JlLnR4dFBLBQYAAAAAAQABADcAAAA8AAAAAAA=' | base64 -d > probe.zip
+          echo '9a1b370ba155969127eb281b3650931e739f67c98a0f4fc75057b2cb75711f5b  probe.zip' | sha256sum -c -
+          unzip -t probe.zip
+          unzip -p probe.zip probe.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: echo-transport-probe
+          path: probe.zip
+          retention-days: 1
