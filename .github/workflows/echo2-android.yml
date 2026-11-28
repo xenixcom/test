@@ -1,0 +1,58 @@
+name: Echo2 Android build
+on:
+  push:
+    branches: [experiment/echo-reproduction]
+    paths: ['.github/workflows/echo2-android.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: echo2-reproduction
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v4
+        with:
+          name: Echo2-starter
+          run-id: 46195529727
+          github-token: ${{ github.token }}
+          path: Echo2
+      - name: Inject source and build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$(dirname "$(find Echo2 -name capacitor.config.ts -print -quit)")"
+          gh api repos/xenixcom/test/git/blobs/ddb1d54921c5db1f5379c0cc3800d6e2e3da0a1b --jq .content | base64 -d > src/views/HomePage.vue
+          npm ci
+          npm install --save-exact @cantoo/capacitor-http-server@1.0.8
+          npm run build
+          npx cap sync android
+          cd android
+          bash gradlew assembleDebug
+          test -s app/build/outputs/apk/debug/app-debug.apk
+      - name: Export build
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          project="$(dirname "$(find Echo2 -name capacitor.config.ts -print -quit)")"
+          cp "$project/android/app/build/outputs/apk/debug/app-debug.apk" evidence/Echo2-debug.apk
+          (cd "$project" && zip -qr "$GITHUB_WORKSPACE/evidence/Echo2-source.zip" . -x 'node_modules/*' '.git/*' 'android/.gradle/*' 'android/app/build/*' 'android/build/*' '*.keystore' '*.jks')
+          sha256sum evidence/*.apk evidence/*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Echo2-android-build
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: error
