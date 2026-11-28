@@ -1,0 +1,92 @@
+name: POC-04 synthetic checkpoint save stop resume
+on:
+  push:
+    branches: [experiment/transport-poc-20261129]
+    paths: ['.github/workflows/transport-resume.yml']
+permissions:
+  contents: read
+jobs:
+  save:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      digest: ${{ steps.save.outputs.digest }}
+      boot: ${{ steps.save.outputs.boot }}
+      session: ${{ steps.save.outputs.session }}
+    steps:
+      - name: Build test modify and save synthetic project
+        id: save
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib,json,hashlib,zipfile,os,subprocess
+          p=pathlib.Path("project");p.mkdir()
+          (p/"app.py").write_text("def revision(): return 1\n")
+          (p/"test_app.py").write_text("from app import revision\nassert revision()==2\n")
+          (p/"requirements.lock").write_text("# stdlib only; no dependencies\n")
+          subprocess.run(["python3","-m","py_compile","app.py"],cwd=p,check=True)
+          (p/"app.py").write_text("def revision(): return 2\n")
+          subprocess.run(["python3","test_app.py"],cwd=p,check=True)
+          session=os.environ["GITHUB_RUN_ID"]+"-"+os.environ["GITHUB_RUN_ATTEMPT"]
+          boot=pathlib.Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+          files={n:hashlib.sha256((p/n).read_bytes()).hexdigest() for n in ["app.py","test_app.py","requirements.lock"]}
+          m=dict(session=session,checkpoint=1,revision=2,source_boot=boot,files=files)
+          with zipfile.ZipFile("checkpoint.zip","w",zipfile.ZIP_DEFLATED) as z:
+              for n in files:z.write(p/n,"project/"+n)
+              z.writestr("manifest.json",json.dumps(m,sort_keys=True))
+          digest=hashlib.sha256(pathlib.Path("checkpoint.zip").read_bytes()).hexdigest()
+          with open(os.environ["GITHUB_OUTPUT"],"a") as f:f.write(f"digest={digest}\nboot={boot}\nsession={session}\n")
+          print("SAVE PASS",session,boot,digest)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-checkpoint
+          path: checkpoint.zip
+          retention-days: 1
+          if-no-files-found: error
+      - name: Stop boundary
+        run: echo 'SAVE complete; job exits before resume job starts'
+  resume:
+    needs: save
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: synthetic-checkpoint
+      - name: Verify fresh runner and restore checkpoint
+        env:
+          EXPECTED_DIGEST: ${{ needs.save.outputs.digest }}
+          SOURCE_BOOT: ${{ needs.save.outputs.boot }}
+          SESSION: ${{ needs.save.outputs.session }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib,json,hashlib,zipfile,os,subprocess
+          boot=pathlib.Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+          assert boot!=os.environ["SOURCE_BOOT"],"same boot ID"
+          p=pathlib.Path("restored")
+          assert not p.exists()
+          assert hashlib.sha256(pathlib.Path("checkpoint.zip").read_bytes()).hexdigest()==os.environ["EXPECTED_DIGEST"]
+          with zipfile.ZipFile("checkpoint.zip") as z:
+              assert z.testzip() is None
+              m=json.loads(z.read("manifest.json"))
+              assert m["session"]==os.environ["SESSION"] and m["source_boot"]==os.environ["SOURCE_BOOT"]
+              assert m["checkpoint"]==1 and m["revision"]==2
+              assert set(m["files"])=={"app.py","test_app.py","requirements.lock"}
+              assert set(z.namelist())=={"manifest.json"}|{"project/"+n for n in m["files"]}
+              for n,h in m["files"].items():
+                  raw=z.read("project/"+n)
+                  assert hashlib.sha256(raw).hexdigest()==h
+                  p.mkdir(exist_ok=True);(p/n).write_bytes(raw)
+          subprocess.run(["python3","-m","py_compile","app.py"],cwd=p,check=True)
+          subprocess.run(["python3","test_app.py"],cwd=p,check=True)
+          print("RESTORE PASS",m["session"],"source",m["source_boot"],"destination",boot)
+          (p/"app.py").write_text("def revision(): return 3\n")
+          (p/"test_app.py").write_text("from app import revision\nassert revision()==3\n")
+          subprocess.run(["python3","-m","py_compile","app.py"],cwd=p,check=True)
+          subprocess.run(["python3","test_app.py"],cwd=p,check=True)
+          print("CONTINUE DEVELOPMENT PASS revision=3")
+          PY
