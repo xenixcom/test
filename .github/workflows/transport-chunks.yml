@@ -1,0 +1,52 @@
+name: Synthetic binary chunk integrity test
+on:
+  push:
+    branches: [experiment/transport-poc-20261129]
+    paths: ['.github/workflows/transport-chunks.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify synthetic blob capacity and ZIP reconstruction
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -u - <<'PY'
+          import base64, hashlib, io, json, os, subprocess, zipfile, zlib
+          repo=os.environ["GITHUB_REPOSITORY"]
+          branch=os.environ["GITHUB_REF_NAME"]
+          def get(path):
+              return base64.b64decode(subprocess.check_output(["gh","api",f"repos/{repo}/{path}","--jq",".content"],timeout=60))
+          def verify_blob(entry):
+              raw=get("git/blobs/"+entry["sha"])
+              assert len(raw)==entry["size"]
+              assert hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==entry["sha"]
+              return raw
+          def expected(size):
+              x=123456789
+              out=bytearray(size)
+              for i in range(size):
+                  x^=(x<<13)&0xffffffff
+                  x^=x>>17
+                  x^=(x<<5)&0xffffffff
+                  out[i]=x&255
+              return bytes(out)
+          m=json.loads(get("contents/transport-poc/chunk-test-manifest.json?ref="+branch))
+          for entry in m["capacity"]:
+              raw=verify_blob(entry)
+              assert raw==expected(entry["size"])
+              print("CAPACITY PASS",len(raw),hashlib.sha256(raw).hexdigest(),flush=True)
+          assert [x["index"] for x in m["chunks"]]==list(range(len(m["chunks"])))
+          raw=b"".join(verify_blob(e) for e in m["chunks"])
+          assert len(raw)==m["size"]
+          with zipfile.ZipFile(io.BytesIO(raw)) as z:
+              assert z.testzip() is None
+              payload=z.read("synthetic.bin")
+          assert len(payload)==m["payload_size"] and zlib.crc32(payload)==m["crc32"]
+          assert payload==expected(len(payload))
+          print("ZIP REASSEMBLY PASS",len(raw),hashlib.sha256(raw).hexdigest(),flush=True)
+          PY
