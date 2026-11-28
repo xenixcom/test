@@ -1,0 +1,63 @@
+{
+  "size": 1500124,
+  "payload_size": 1500000,
+  "crc32": 1143764285,
+  "chunks": [
+    {
+      "index": 0,
+      "size": 262144,
+      "sha": "6699b113a4a5cff9eff533b7106133607ddc7684"
+    },
+    {
+      "index": 1,
+      "size": 262144,
+      "sha": "17a2275d6af289cedf9faf652b8c8c93c87b4c35"
+    },
+    {
+      "index": 2,
+      "size": 262144,
+      "sha": "1c9475886e7bf18a2b67308e010a3715d9a1558b"
+    },
+    {
+      "index": 3,
+      "size": 262144,
+      "sha": "a6a5ccc916a6b8b690e9d3ba5631ce81ed1a50d7"
+    },
+    {
+      "index": 4,
+      "size": 262144,
+      "sha": "e3e6dd265d9b085e80f5381e96575d2cc77258c4"
+    },
+    {
+      "index": 5,
+      "size": 189404,
+      "sha": "ed0522a9dfcf660c53282e3ae76257c08accf965"
+    }
+  ],
+  "capacity": [
+    {
+      "size": 1024,
+      "sha": "da1c687b630860d8f0b29ce56eccfa099219fa26"
+    },
+    {
+      "size": 4096,
+      "sha": "4cb02f57c120d0fc11fafa576eb89ebba1bad458"
+    },
+    {
+      "size": 16384,
+      "sha": "877cb584a07761ef64ad5f488681d7d6b23b8c7b"
+    },
+    {
+      "size": 65536,
+      "sha": "f32880edfb5e3e54d921df7090f3ccbfc8c637ca"
+    },
+    {
+      "size": 262144,
+      "sha": "49cdc9f45703cbd7d1a0abdf1be645ff9bc51c02"
+    },
+    {
+      "size": 1048576,
+      "sha": "d60546069532d7371d5358c7dcc97fe3546ed5cf"
+    }
+  ]
+}
