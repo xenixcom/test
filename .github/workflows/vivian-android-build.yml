@@ -1,0 +1,62 @@
+name: Vivian Android build input
+on:
+  push:
+    branches: [experiment/vivian-build]
+    paths:
+      - 'handoff/vivian-android-build-input.tar.gz'
+permissions:
+  contents: read
+  actions: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: vivian/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify and extract source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f handoff/vivian-android-build-input.tar.gz
+          echo "668898556f4afd3d82ca31019774f84713c3e97acdc54b0a320e84f4a9f4f739  handoff/vivian-android-build-input.tar.gz" | sha256sum --check
+          tar -xzf handoff/vivian-android-build-input.tar.gz
+          test -f vivian/package.json
+          test -f vivian/android/gradlew
+      - name: Install dependencies and build web assets
+        working-directory: vivian
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build 2>&1 | tee ../npm-build.log
+      - name: Sync Capacitor and build Android APK
+        working-directory: vivian
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx cap sync android 2>&1 | tee ../capacitor-sync.log
+          chmod +x android/gradlew
+          cd android
+          ./gradlew --no-daemon assembleDebug 2>&1 | tee ../../gradle-build.log
+      - name: Upload build evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vivian-Android-Build-Evidence
+          path: |
+            npm-build.log
+            capacitor-sync.log
+            gradle-build.log
+            vivian/android/app/build/outputs/apk/debug/app-debug.apk
+            vivian/android/app/build/outputs/apk/debug/output-metadata.json
+          if-no-files-found: warn
+          retention-days: 7
