@@ -1,0 +1,1 @@
+{"run": "46161997220", "boot_id": "dc71974e-c214-44ec-be19-f6357f9330be", "uptime": "158.10 140.05", "op": "launch", "output": "Starting: Intent { cmp=io.ionic.echo/.MainActivity }\nStatus: ok\nLaunchState: COLD\nActivity: io.ionic.echo/.MainActivity\nTotalTime: 696\nWaitTime: 706\nComplete", "ok": true}
