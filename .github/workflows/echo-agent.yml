@@ -19,7 +19,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           data=$(printf '{"run":"%s","status":"started"}' "$GITHUB_RUN_ID" | base64 -w0)
-          gh api --method PUT repos/xenixcom/test/contents/echo-agent-started-3.json -f branch=experiment/echo-app -f message='V3 run identity' -f content="$data"
+          gh api --method PUT repos/xenixcom/test/contents/echo-agent-started-4.json -f branch=experiment/echo-app -f message='V4 run identity' -f content="$data"
       - uses: actions/download-artifact@v4
         with:
           name: Echo-android-evidence
@@ -32,6 +32,10 @@ jobs:
           run-id: 46157034233
           github-token: ${{ github.token }}
           path: starter
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
       - name: Prepare
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -44,6 +48,9 @@ jobs:
           npm run build
           npx cap add android
           npx cap sync android
+          java -version
+          echo "$JAVA_HOME"
+          (cd android && bash gradlew --version)
           cd "$GITHUB_WORKSPACE"
           cat > agent.py <<'PY'
           import os,json,time,base64,subprocess
@@ -65,7 +72,7 @@ jobs:
               return {'run':run,'boot_id':adb('shell','cat','/proc/sys/kernel/random/boot_id'),'uptime':adb('shell','cat','/proc/uptime')}
           adb('install',str(next(Path('previous').rglob('app-debug.apk'))))
           adb('shell','am','start','-W','-n','io.ionic.echo/.MainActivity')
-          publish('echo-agent-ready-3.json',identity())
+          publish('echo-agent-ready-4.json',identity())
           deadline=time.monotonic()+300
           for n in range(1,11):
               while time.monotonic()<deadline:
