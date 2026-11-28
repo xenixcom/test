@@ -16,7 +16,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           printf 'run_id=%s\nstatus=started\n' "$GITHUB_RUN_ID" > /tmp/echo-status
-          gh api --method PUT repos/xenixcom/test/contents/echo-tunnel-status-3.txt -f branch=experiment/echo-app -f message='Publish Echo run identity' -f content="$(base64 -w0 /tmp/echo-status)"
+          gh api --method PUT repos/xenixcom/test/contents/echo-tunnel-status-4.txt -f branch=experiment/echo-app -f message='Publish Echo run identity' -f content="$(base64 -w0 /tmp/echo-status)"
       - uses: actions/download-artifact@v4
         with:
           name: Echo-android-evidence
@@ -80,16 +80,17 @@ jobs:
                   try:
                       for _ in range(60):
                           time.sleep(1)
-                          m=re.search(r'https://[a-z0-9-]+\\.trycloudflare\\.com',Path('evidence/tunnel.log').read_text())
+                          m=re.search(r'https://[a-z0-9-]+[.]trycloudflare[.]com',Path('evidence/tunnel.log').read_text())
                           if m: break
                       else: raise RuntimeError('No tunnel URL')
                       url=m.group(0)
                       print('TUNNEL_URL='+url,flush=True)
                       with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f: f.write(url+'\\n')
                       import base64
-                      subprocess.run(['gh','api','--method','PUT','repos/xenixcom/test/contents/echo-tunnel-endpoint-3.txt','-f','branch=experiment/echo-app','-f','message=Publish temporary Echo endpoint','-f','content='+base64.b64encode((url+'\\n').encode()).decode()],check=True)
+                      subprocess.run(['gh','api','--method','PUT','repos/xenixcom/test/contents/echo-tunnel-endpoint-4.txt','-f','branch=experiment/echo-app','-f','message=Publish temporary Echo endpoint','-f','content='+base64.b64encode((url+'\\n').encode()).decode()],check=True)
                       time.sleep(600)
                   finally:
+                      print(Path('evidence/tunnel.log').read_text(),flush=True)
                       tunnel.terminate()
                       click('Stop')
           finally:
