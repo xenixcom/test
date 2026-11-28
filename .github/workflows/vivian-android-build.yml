@@ -1,25 +1,34 @@
-name: Vivian Android build input
+name: Vivian Android build via Echo Git Blob handoff
 on:
   push:
     branches: [experiment/vivian-build]
     paths:
-      - 'handoff/vivian-android-build-input.tar.gz'
+      - 'handoff/vivian-source.json'
 permissions:
   contents: read
   actions: write
+concurrency:
+  group: vivian-android-build
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Verify and extract source archive
+      - name: Fetch Vivian archive from Git Blob (Echo transfer pattern)
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          test -f handoff/vivian-android-build-input.tar.gz
-          echo "668898556f4afd3d82ca31019774f84713c3e97acdc54b0a320e84f4a9f4f739  handoff/vivian-android-build-input.tar.gz" | sha256sum --check
-          tar -xzf handoff/vivian-android-build-input.tar.gz
+          test -f handoff/vivian-source.json
+          BLOB_SHA="$(python -c 'import json; print(json.load(open("handoff/vivian-source.json"))["blob_sha"])')"
+          EXPECTED_SHA="668898556f4afd3d82ca31019774f84713c3e97acdc54b0a320e84f4a9f4f739"
+          [[ "$BLOB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          gh api "repos/xenixcom/test/git/blobs/$BLOB_SHA" --jq .content | base64 -d > /tmp/vivian.tar.gz
+          echo "$EXPECTED_SHA  /tmp/vivian.tar.gz" | sha256sum --check
+          tar -xzf /tmp/vivian.tar.gz
           test -f vivian/package.json
           test -f vivian/package-lock.json
           test -f vivian/android/gradlew
