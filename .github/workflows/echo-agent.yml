@@ -19,7 +19,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           data=$(printf '{"run":"%s","status":"started"}' "$GITHUB_RUN_ID" | base64 -w0)
-          gh api --method PUT repos/xenixcom/test/contents/echo-agent-started-8.json -f branch=experiment/echo-app -f message='V8 run identity' -f content="$data"
+          gh api --method PUT repos/xenixcom/test/contents/echo-agent-started-8-1.json -f branch=experiment/echo-app -f message='V8 run identity' -f content="$data"
       - uses: actions/download-artifact@v4
         with:
           name: Echo-starter
@@ -144,7 +144,6 @@ jobs:
                           evaluate("[...document.querySelectorAll('ion-button')].find(b=>b.textContent.trim()==='Stop')?.click()")
                           ws.close()
                   elif op=='build':
-                      project=next(Path('starter').rglob('capacitor.config.ts')).parent
                       result['stages']=[]
                       for name,args,cwd in [('ionic',['npm','run','build'],project),('capacitor',['npx','cap','sync','android'],project),('gradle',['bash','gradlew','assembleDebug'],project/'android')]:
                           t=time.monotonic()
@@ -167,7 +166,7 @@ jobs:
                   result['ok']=True
               except Exception as e: result.update(ok=False,error=str(e))
               return result
-          publish('echo-agent-ready-8.json',identity())
+          publish('echo-agent-ready-8-1.json',identity())
           session=time.monotonic()+900
           idle=time.monotonic()+180
           for n in range(1,13):
