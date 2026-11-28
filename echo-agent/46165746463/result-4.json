@@ -1,0 +1,1 @@
+{"run": "46165746463", "boot_id": "2944a724-4438-4bb8-b782-5eeeae0924ab", "uptime": "188.87 150.46", "op": "deploy", "sha256": "f895d6f7e8c6c0e598bd2967db7ce7b53e2e18bb3d504ac02bfb21b853a93e3e", "ok": false, "error": "Command '['adb', 'install', '-r', 'starter/android/app/build/outputs/apk/debug/app-debug.apk']' returned non-zero exit status 1."}
