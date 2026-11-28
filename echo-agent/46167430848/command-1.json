@@ -1,0 +1,1 @@
+{"batch":[{"op":"status"},{"op":"build"},{"op":"deploy"},{"op":"read","path":"src/views/HomePage.vue"}]}
