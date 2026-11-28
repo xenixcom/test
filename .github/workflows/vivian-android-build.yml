@@ -13,6 +13,16 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - name: Verify and extract source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f handoff/vivian-android-build-input.tar.gz
+          echo "668898556f4afd3d82ca31019774f84713c3e97acdc54b0a320e84f4a9f4f739  handoff/vivian-android-build-input.tar.gz" | sha256sum --check
+          tar -xzf handoff/vivian-android-build-input.tar.gz
+          test -f vivian/package.json
+          test -f vivian/package-lock.json
+          test -f vivian/android/gradlew
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -22,15 +32,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - name: Verify and extract source archive
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -f handoff/vivian-android-build-input.tar.gz
-          echo "668898556f4afd3d82ca31019774f84713c3e97acdc54b0a320e84f4a9f4f739  handoff/vivian-android-build-input.tar.gz" | sha256sum --check
-          tar -xzf handoff/vivian-android-build-input.tar.gz
-          test -f vivian/package.json
-          test -f vivian/android/gradlew
       - name: Install dependencies and build web assets
         working-directory: vivian
         shell: bash
