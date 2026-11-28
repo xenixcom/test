@@ -1,0 +1,21 @@
+name: Sandbox file bridge verification
+on:
+  push:
+    branches: [experiment/transport-poc-20261129]
+    paths: ['.github/workflows/transport-bridge.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify synthetic Sandbox ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/xenixcom/test/git/blobs/20e793b6b17b7d994d4d2149c5e20587096508ff --jq .content | base64 -d > probe.zip
+          echo 'aacdfc408d7e99633f5dc8e58255eb9cd5f7bbdbff5f76a99d2c790d2da4ca36  probe.zip' | sha256sum -c -
+          unzip -t probe.zip
+          echo 'SANDBOX BRIDGE PASS'
