@@ -3,6 +3,9 @@ on:
   push:
     branches: [experiment/echo-app]
     paths: ['.github/workflows/echo-agent.yml']
+concurrency:
+  group: echo-experiment
+  cancel-in-progress: false
 permissions:
   contents: write
   actions: read
@@ -11,6 +14,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
+      - name: Publish run identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          data=$(printf '{"run":"%s","status":"started"}' "$GITHUB_RUN_ID" | base64 -w0)
+          gh api --method PUT repos/xenixcom/test/contents/echo-agent-started-3.json -f branch=experiment/echo-app -f message='V3 run identity' -f content="$data"
       - uses: actions/download-artifact@v4
         with:
           name: Echo-android-evidence
@@ -44,15 +53,20 @@ jobs:
           root='repos/xenixcom/test/contents/'
           def publish(path,obj):
               data=base64.b64encode(json.dumps(obj).encode()).decode()
-              subprocess.run(['gh','api','--method','PUT',root+path,'-f','branch='+branch,'-f','message=Agent experiment evidence','-f','content='+data],check=True)
+              for attempt in range(3):
+                  p=subprocess.run(['gh','api','--method','PUT',root+path,'-f','branch='+branch,'-f','message=Agent experiment evidence','-f','content='+data],capture_output=True,text=True)
+                  if p.returncode==0: return
+                  if 'HTTP 409' not in p.stderr: break
+                  time.sleep(2**attempt)
+              raise RuntimeError(p.stderr)
           def adb(*args):
               return subprocess.check_output(['adb',*args],timeout=30).decode().strip()
           def identity():
               return {'run':run,'boot_id':adb('shell','cat','/proc/sys/kernel/random/boot_id'),'uptime':adb('shell','cat','/proc/uptime')}
           adb('install',str(next(Path('previous').rglob('app-debug.apk'))))
           adb('shell','am','start','-W','-n','io.ionic.echo/.MainActivity')
-          publish('echo-agent-ready-2.json',identity())
-          deadline=time.monotonic()+720
+          publish('echo-agent-ready-3.json',identity())
+          deadline=time.monotonic()+300
           for n in range(1,11):
               while time.monotonic()<deadline:
                   r=subprocess.run(['gh','api',root+f'echo-agent/{run}/command-{n}.json?ref='+branch],capture_output=True,text=True)
@@ -70,10 +84,13 @@ jobs:
                   elif op=='reinstall': result['output']=adb('install','-r',str(next(Path('previous').rglob('app-debug.apk'))))
                   elif op=='build':
                       project=next(Path('starter').rglob('capacitor.config.ts')).parent
-                      t=time.monotonic()
-                      out=subprocess.check_output(['bash','-c','npm run build && npx cap sync android && cd android && ./gradlew assembleDebug'],cwd=project,stderr=subprocess.STDOUT,timeout=420).decode()
-                      result['seconds']=round(time.monotonic()-t,2)
-                      result['log_tail']=out[-5000:]
+                      result['stages']=[]
+                      for name,args,cwd in [('ionic',['npm','run','build'],project),('capacitor',['npx','cap','sync','android'],project),('gradle',['bash','gradlew','assembleDebug'],project/'android')]:
+                          t=time.monotonic()
+                          p=subprocess.run(args,cwd=cwd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=420)
+                          result['stages'].append({'name':name,'seconds':round(time.monotonic()-t,2),'exit_code':p.returncode,'log_tail':p.stdout[-16000:]})
+                          print(p.stdout,flush=True)
+                          if p.returncode: raise RuntimeError(name+' failed')
                   elif op=='shutdown': pass
                   else: raise ValueError('unsupported command')
                   result['ok']=True
