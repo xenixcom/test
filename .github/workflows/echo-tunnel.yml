@@ -3,6 +3,9 @@ on:
   push:
     branches: [experiment/echo-app]
     paths: ['.github/workflows/echo-tunnel.yml']
+concurrency:
+  group: echo-experiment
+  cancel-in-progress: false
 permissions:
   contents: write
   actions: read
@@ -16,11 +19,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           printf 'run_id=%s\nstatus=started\n' "$GITHUB_RUN_ID" > /tmp/echo-status
-          gh api --method PUT repos/xenixcom/test/contents/echo-tunnel-status-5.txt -f branch=experiment/echo-app -f message='Publish Echo run identity' -f content="$(base64 -w0 /tmp/echo-status)"
+          gh api --method PUT repos/xenixcom/test/contents/echo-tunnel-status-6.txt -f branch=experiment/echo-app -f message='Publish Echo run identity' -f content="$(base64 -w0 /tmp/echo-status)"
       - uses: actions/download-artifact@v4
         with:
-          name: Echo-android-evidence
-          run-id: 46159003764
+          name: Echo-agent-v8
+          run-id: 46168726655
           github-token: ${{ github.token }}
           path: previous
       - name: Prepare
@@ -40,7 +43,7 @@ jobs:
           def http(path, data=None):
               with urllib.request.urlopen('http://127.0.0.1:18080'+path,data=data,timeout=3) as r: return json.load(r)
           try:
-              adb('install',str(next(Path('previous').rglob('app-debug.apk'))))
+              adb('install',str(next(Path('previous').rglob('Echo-debug.apk'))))
               adb('shell','pm','grant','io.ionic.echo','android.permission.POST_NOTIFICATIONS')
               adb('shell','am','start','-W','-n','io.ionic.echo/.MainActivity')
               time.sleep(15)
@@ -75,8 +78,21 @@ jobs:
                   except OSError: pass
               else: raise RuntimeError('HTTP server unavailable')
               import re, os
+              from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+              import threading
+              class Proxy(BaseHTTPRequestHandler):
+                  def do_GET(self):
+                      if not self.path.startswith('/probe?nonce='):
+                          self.send_error(404); return
+                      with urllib.request.urlopen('http://127.0.0.1:18080'+self.path,timeout=5) as response:
+                          body=response.read()
+                      with (p/'requests.jsonl').open('a') as f:
+                          f.write(json.dumps({'path':self.path,'response':json.loads(body)})+'\n')
+                      self.send_response(200); self.send_header('Content-Type','application/json'); self.send_header('Cache-Control','no-store'); self.end_headers(); self.wfile.write(body)
+              proxy=ThreadingHTTPServer(('127.0.0.1',18081),Proxy)
+              threading.Thread(target=proxy.serve_forever,daemon=True).start()
               with open('evidence/tunnel.log','w') as log:
-                  tunnel=subprocess.Popen(['/tmp/cloudflared','tunnel','--url','http://127.0.0.1:18080','--no-autoupdate'],stdout=log,stderr=log)
+                  tunnel=subprocess.Popen(['/tmp/cloudflared','tunnel','--url','http://127.0.0.1:18081','--no-autoupdate'],stdout=log,stderr=log)
                   try:
                       for _ in range(60):
                           time.sleep(1)
@@ -85,9 +101,9 @@ jobs:
                       else: raise RuntimeError('No tunnel URL')
                       url=m.group(0)
                       print('TUNNEL_URL='+url,flush=True)
-                      with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f: f.write(url+'\\n')
+                      with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f: f.write(url+'\n')
                       import base64
-                      subprocess.run(['gh','api','--method','PUT','repos/xenixcom/test/contents/echo-tunnel-endpoint-5.txt','-f','branch=experiment/echo-app','-f','message=Publish temporary Echo endpoint','-f','content='+base64.b64encode((url+'\\n').encode()).decode()],check=True)
+                      subprocess.run(['gh','api','--method','PUT','repos/xenixcom/test/contents/echo-tunnel-endpoint-6.txt','-f','branch=experiment/echo-app','-f','message=Publish temporary Echo endpoint','-f','content='+base64.b64encode((url+'\n').encode()).decode()],check=True)
                       for attempt in range(12):
                           try:
                               with urllib.request.urlopen(url+'/probe?nonce=runner-'+os.environ['GITHUB_RUN_ID'],timeout=10) as response:
@@ -101,8 +117,8 @@ jobs:
                       else: raise RuntimeError('Public HTTP verification failed')
                       report=json.dumps(result)
                       (p/'public-response.json').write_text(report)
-                      subprocess.run(['gh','api','--method','PUT','repos/xenixcom/test/contents/echo-tunnel-public-5.json','-f','branch=experiment/echo-app','-f','message=Publish public HTTP evidence','-f','content='+base64.b64encode(report.encode()).decode()],check=True)
-                      time.sleep(600)
+                      subprocess.run(['gh','api','--method','PUT','repos/xenixcom/test/contents/echo-tunnel-public-6.json','-f','branch=experiment/echo-app','-f','message=Publish public HTTP evidence','-f','content='+base64.b64encode(report.encode()).decode()],check=True)
+                      time.sleep(300)
                   finally:
                       print(Path('evidence/tunnel.log').read_text(),flush=True)
                       tunnel.terminate()
