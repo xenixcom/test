@@ -1,0 +1,72 @@
+name: Echo delivery
+on:
+  push:
+    branches: [experiment/echo-app]
+    paths: ['.github/workflows/echo-delivery.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: Echo-starter
+          run-id: 46157034233
+          github-token: ${{ github.token }}
+          path: Echo
+      - uses: actions/download-artifact@v4
+        with:
+          name: Echo-android-evidence
+          run-id: 46159003764
+          github-token: ${{ github.token }}
+          path: original
+      - uses: actions/download-artifact@v4
+        with:
+          name: Echo-http-test
+          run-id: 46159794312
+          github-token: ${{ github.token }}
+          path: tests
+      - name: Reconstruct source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd Echo
+          gh api repos/xenixcom/test/git/blobs/ee0794db656d3053069c2df80b7ed580ee76013a --jq .content | base64 -d > src/views/HomePage.vue
+          sed -i 's/io.ionic.starter/io.ionic.echo/' capacitor.config.ts
+          npm ci
+          npm install --save-exact @capacitor/android@8.6.3
+          npm run build
+          npx cap add android
+          npx cap sync android
+      - name: Package
+        run: |
+          set -euo pipefail
+          mkdir delivery
+          zip -qr delivery/Echo.zip Echo -x 'Echo/node_modules/*' 'Echo/.git/*' 'Echo/android/.gradle/*' 'Echo/android/app/build/*' 'Echo/android/build/*'
+          cp "$(find original -name app-debug.apk -print -quit)" delivery/Echo-debug.apk
+          (cd tests && zip -qr ../delivery/Echo-http-test.zip .)
+          cat > delivery/Echo-test-report.md <<'EOF'
+          # Echo Android test report
+          - Ionic Vue 9.0.14; Capacitor 8.6.3; HTTP server plugin 1.0.8.
+          - App ID io.ionic.echo; port 8080.
+          - Original APK build: run 46159003764.
+          - WebView diagnostic: run 46159496494.
+          - HTTP lifecycle PASS: run 46159794312; two start/GET/POST/stop cycles.
+          - Original APK retained unchanged. Source reconstructed using the same starter and HomePage blob; dependency installation repeated, not a byte-identical build workspace.
+          - Notification permission pre-granted by ADB; HTTP tested via ADB forwarding on API 35 emulator. Physical LAN and normal permission flow not verified.
+          - No iOS platform. No source tree committed.
+          EOF
+          (cd delivery && sha256sum Echo.zip Echo-debug.apk Echo-http-test.zip Echo-test-report.md > SHA256SUMS.txt)
+          unzip -t delivery/Echo.zip | tail -1
+          cat delivery/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Echo-delivery
+          path: delivery/
+          retention-days: 7
