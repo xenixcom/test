@@ -1,0 +1,46 @@
+name: Echo2 bootstrap
+on:
+  push:
+    branches: [experiment/echo-reproduction]
+    paths: ['.github/workflows/echo2-bootstrap.yml']
+permissions:
+  contents: read
+concurrency:
+  group: echo2-reproduction
+  cancel-in-progress: false
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Create real Ionic project
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx --yes --package @ionic/cli ionic start Echo2 blank --type=vue --capacitor --no-interactive --no-git
+          cd Echo2
+          npm pkg set author=ai
+          sed -i 's/io.ionic.starter/io.ionic.echo2/g' capacitor.config.ts
+          npm install --save-exact @capacitor/android@8.6.3
+          npm run build
+          npx cap add android
+          npx cap sync android
+          cat package.json
+          cat capacitor.config.ts
+          test -d android
+          test ! -d ios
+          test -f dist/index.html
+          npm ls @ionic/vue @capacitor/core @capacitor/android
+      - name: Archive starter
+        uses: actions/upload-artifact@v4
+        with:
+          name: Echo2-starter
+          path: |
+            Echo2/
+            !Echo2/node_modules/**
+            !Echo2/.git/**
+          retention-days: 7
+          if-no-files-found: error
