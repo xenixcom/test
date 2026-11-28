@@ -19,7 +19,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           data=$(printf '{"run":"%s","status":"started"}' "$GITHUB_RUN_ID" | base64 -w0)
-          gh api --method PUT repos/xenixcom/test/contents/echo-agent-started-7.json -f branch=experiment/echo-app -f message='V7 run identity' -f content="$data"
+          gh api --method PUT repos/xenixcom/test/contents/echo-agent-started-8.json -f branch=experiment/echo-app -f message='V8 run identity' -f content="$data"
       - uses: actions/download-artifact@v4
         with:
           name: Echo-starter
@@ -71,25 +71,45 @@ jobs:
               return p.stdout.strip()
           def identity():
               return {'run':run,'boot_id':adb('shell','cat','/proc/sys/kernel/random/boot_id'),'uptime':adb('shell','cat','/proc/uptime')}
-          publish('echo-agent-ready-7.json',identity())
-          for n,op in enumerate(['build','deploy','modify','build','deploy','verify','shutdown'],1):
+          import shutil,zipfile
+          project=next(Path('starter').rglob('capacitor.config.ts')).parent.resolve()
+          evidence=Path('agent-evidence').resolve()
+          evidence.mkdir(exist_ok=True)
+          def source(cmd):
+              p=(project/cmd['path']).resolve()
+              if not p.is_relative_to(project/'src') or p.suffix not in ('.vue','.ts','.js','.css','.html','.json'): raise ValueError('source path not allowed')
+              return p
+          def digest(data): return hashlib.sha256(data).hexdigest()
+          def execute(cmd):
+              op=cmd['op']
               result=identity()
               result['op']=op
-              project=next(Path('starter').rglob('capacitor.config.ts')).parent
               try:
-                  if op=='status': result['pid']=adb('shell','pidof','io.ionic.echo')
-                  elif op=='stop': result['output']=adb('shell','am','force-stop','io.ionic.echo')
+                  if op=='status':
+                      p=subprocess.run(['adb','shell','pidof','io.ionic.echo'],capture_output=True,text=True,timeout=10)
+                      result['pid']=p.stdout.strip()
+                  elif op=='read':
+                      data=source(cmd).read_bytes()
+                      if len(data)>48000: raise ValueError('file too large')
+                      result.update(content=data.decode(),sha256=digest(data))
+                  elif op=='patch':
+                      p=source(cmd)
+                      data=p.read_bytes()
+                      if digest(data)!=cmd['sha256']: raise ValueError('source hash mismatch')
+                      old=cmd['old']; new=cmd['new']
+                      if not old or data.decode().count(old)!=1: raise ValueError('patch anchor must occur once')
+                      updated=data.decode().replace(old,new,1).encode()
+                      if len(updated)>48000: raise ValueError('file too large')
+                      p.write_bytes(updated)
+                      result.update(before=digest(data),after=digest(updated))
                   elif op=='launch': result['output']=adb('shell','am','start','-W','-n','io.ionic.echo/.MainActivity')
-                  elif op=='modify':
-                      page=project/'src/views/HomePage.vue'
-                      old=page.read_text()
-                      marker='id="v5-revision"'
-                      if marker in old: raise RuntimeError('already modified')
-                      if '</ion-content>' not in old: raise RuntimeError('ion-content missing')
-                      new=old.replace('</ion-content>', '<div id="v5-revision">V5 revision</div>\n</ion-content>',1)
-                      page.write_text(new)
-                      result['before']=hashlib.sha256(old.encode()).hexdigest()
-                      result['after']=hashlib.sha256(new.encode()).hexdigest()
+                  elif op=='screenshot':
+                      data=subprocess.check_output(['adb','exec-out','screencap','-p'],timeout=30)
+                      p=evidence/('screen-'+str(time.time_ns())+'.png')
+                      p.write_bytes(data)
+                      result.update(file=p.name,sha256=digest(data),bytes=len(data))
+                  elif op=='logcat':
+                      result['output']=adb('logcat','-d','-t','300')[-24000:]
                   elif op=='deploy':
                       apk=project/'android/app/build/outputs/apk/debug/app-debug.apk'
                       result['sha256']=hashlib.sha256(apk.read_bytes()).hexdigest()
@@ -97,7 +117,7 @@ jobs:
                       result['install']=adb('install','-r',str(apk))
                       adb('shell','pm','grant','io.ionic.echo','android.permission.POST_NOTIFICATIONS')
                       result['launch']=adb('shell','am','start','-W','-n','io.ionic.echo/.MainActivity')
-                  elif op=='verify':
+                  elif op=='http':
                       time.sleep(3)
                       pid=adb('shell','pidof','io.ionic.echo')
                       adb('forward','tcp:9222','localabstract:webview_devtools_remote_'+pid)
@@ -110,7 +130,7 @@ jobs:
                               msg=json.loads(ws.recv())
                               if msg.get('id')==1: return msg['result']['result'].get('value')
                       result['revision']=evaluate("document.querySelector('#v5-revision')?.textContent || ''")
-                      assert result['revision']=='V5 revision', 'revision missing'
+                      if 'revision' in cmd: assert result['revision']==cmd['revision'], 'revision missing'
                       assert evaluate("(()=>{const b=[...document.querySelectorAll('ion-button')].find(b=>b.textContent.trim()==='Start');if(!b||b.disabled)return false;b.click();return true})()")
                       try:
                           for attempt in range(10):
@@ -132,13 +152,46 @@ jobs:
                           result['stages'].append({'name':name,'seconds':round(time.monotonic()-t,2),'exit_code':p.returncode,'log_tail':p.stdout[-16000:]})
                           print(p.stdout,flush=True)
                           if p.returncode: raise RuntimeError(name+' failed')
+                  elif op=='export':
+                      archive=evidence/'Echo.zip'
+                      with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED) as z:
+                          for p in project.rglob('*'):
+                              rel=p.relative_to(project)
+                              if any(x in ('node_modules','.git','.gradle','build','.idea') for x in rel.parts): continue
+                              if p.is_file() and not p.is_symlink() and p.suffix not in ('.jks','.keystore'): z.write(p,Path('Echo')/rel)
+                      apk=project/'android/app/build/outputs/apk/debug/app-debug.apk'
+                      shutil.copy2(apk,evidence/'Echo-debug.apk')
+                      result['files']={p.name:digest(p.read_bytes()) for p in (archive,evidence/'Echo-debug.apk')}
                   elif op=='shutdown': pass
                   else: raise ValueError('unsupported command')
                   result['ok']=True
               except Exception as e: result.update(ok=False,error=str(e))
-              publish(f'echo-agent/{run}/result-{n}.json',result)
-              if not result['ok']: raise RuntimeError(op+' failed: '+result['error'])
-              if op=='shutdown': break
+              return result
+          publish('echo-agent-ready-8.json',identity())
+          session=time.monotonic()+900
+          idle=time.monotonic()+180
+          for n in range(1,13):
+              cmd=None
+              while time.monotonic()<min(session,idle):
+                  p=subprocess.run(['gh','api',root+f'echo-agent/{run}/command-{n}.json?ref='+branch,'--jq','.content'],capture_output=True,text=True,timeout=20)
+                  if p.returncode==0:
+                      cmd=json.loads(base64.b64decode(p.stdout));break
+                  if 'HTTP 404' not in p.stderr: raise RuntimeError(p.stderr)
+                  time.sleep(10)
+              if cmd is None: break
+              commands=cmd.get('batch',[cmd])
+              if not isinstance(commands,list) or not 1<=len(commands)<=8: raise ValueError('invalid batch')
+              results=[]
+              for item in commands:
+                  if time.monotonic()>=session: break
+                  result=execute(item)
+                  results.append(result)
+                  if item['op']=='shutdown' or not result['ok']: break
+              report={'results':results,'ok':len(results)==len(commands) and all(x['ok'] for x in results)}
+              (evidence/f'result-{n}.json').write_text(json.dumps(report))
+              publish(f'echo-agent/{run}/result-{n}.json',report)
+              if results and results[-1]['op']=='shutdown': break
+              idle=time.monotonic()+180
           PY
       - uses: reactivecircus/android-emulator-runner@v2
         env:
@@ -149,3 +202,9 @@ jobs:
           target: google_apis
           disable-animations: true
           script: python agent.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Echo-agent-v8
+          path: agent-evidence/
+          retention-days: 7
