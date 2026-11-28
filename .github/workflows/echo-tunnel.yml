@@ -11,6 +11,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
+      - name: Publish run identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf 'run_id=%s\nstatus=started\n' "$GITHUB_RUN_ID" > /tmp/echo-status
+          gh api --method PUT repos/xenixcom/test/contents/echo-tunnel-status-3.txt -f branch=experiment/echo-app -f message='Publish Echo run identity' -f content="$(base64 -w0 /tmp/echo-status)"
       - uses: actions/download-artifact@v4
         with:
           name: Echo-android-evidence
@@ -81,7 +87,7 @@ jobs:
                       print('TUNNEL_URL='+url,flush=True)
                       with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f: f.write(url+'\\n')
                       import base64
-                      subprocess.run(['gh','api','--method','PUT','repos/xenixcom/test/contents/echo-tunnel-endpoint.txt','-f','branch=experiment/echo-app','-f','message=Publish temporary Echo endpoint','-f','content='+base64.b64encode((url+'\\n').encode()).decode()],check=True)
+                      subprocess.run(['gh','api','--method','PUT','repos/xenixcom/test/contents/echo-tunnel-endpoint-3.txt','-f','branch=experiment/echo-app','-f','message=Publish temporary Echo endpoint','-f','content='+base64.b64encode((url+'\\n').encode()).decode()],check=True)
                       time.sleep(600)
                   finally:
                       tunnel.terminate()
