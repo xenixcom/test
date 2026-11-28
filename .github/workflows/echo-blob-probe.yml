@@ -1,0 +1,25 @@
+name: Echo blob probe
+on:
+  push:
+    branches: [experiment/echo-app]
+    paths: ['.github/workflows/echo-blob-probe.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch and verify blob
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/xenixcom/test/git/blobs/7da952021ff97e8af2b11425abdb46202283cc59 --jq .content | base64 -d > probe.zip
+          echo 'a5c1e82c407e29db2902bf6465fb2cacfb9276ca6a5fae06a5ede424561a29a4  probe.zip' | sha256sum -c -
+          unzip -t probe.zip
+          unzip -p probe.zip probe.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: echo-blob-probe
+          path: probe.zip
+          retention-days: 1
