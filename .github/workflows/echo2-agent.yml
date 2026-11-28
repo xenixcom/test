@@ -12,14 +12,14 @@ permissions:
 jobs:
   agent:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - name: Publish run identity
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           data=$(printf '{"run":"%s","status":"started"}' "$GITHUB_RUN_ID" | base64 -w0)
-          gh api --method PUT repos/xenixcom/test/contents/echo2-agent-started-8-2.json -f branch=experiment/echo-reproduction -f message='V8 run identity' -f content="$data"
+          gh api --method PUT repos/xenixcom/test/contents/echo2-agent-started-8-2-retry.json -f branch=experiment/echo-reproduction -f message='V8 run identity' -f content="$data"
       - uses: actions/download-artifact@v4
         with:
           name: Echo2-starter
@@ -168,9 +168,10 @@ jobs:
                   result['ok']=True
               except Exception as e: result.update(ok=False,error=str(e))
               return result
-          publish('echo2-agent-ready-8-2.json',identity())
-          session=time.monotonic()+900
-          idle=time.monotonic()+180
+          publish('echo2-agent-ready-8-2-retry.json',identity())
+          session=time.monotonic()+1200
+          idle=time.monotonic()+600
+          reason='batch_limit'
           for n in range(1,13):
               cmd={'batch':[{'op':'status'},{'op':'build'},{'op':'deploy'},{'op':'read','path':'src/views/HomePage.vue'}]} if n==1 else None
               while cmd is None and time.monotonic()<min(session,idle):
@@ -179,7 +180,9 @@ jobs:
                       cmd=json.loads(base64.b64decode(p.stdout));break
                   if 'HTTP 404' not in p.stderr: raise RuntimeError(p.stderr)
                   time.sleep(10)
-              if cmd is None: break
+              if cmd is None:
+                  reason='session_timeout' if time.monotonic()>=session else 'idle_timeout'
+                  break
               commands=cmd.get('batch',[cmd])
               if not isinstance(commands,list) or not 1<=len(commands)<=8: raise ValueError('invalid batch')
               results=[]
@@ -191,8 +194,15 @@ jobs:
               report={'results':results,'ok':len(results)==len(commands) and all(x['ok'] for x in results)}
               (evidence/f'result-{n}.json').write_text(json.dumps(report))
               publish(f'echo2-agent/{run}/result-{n}.json',report)
-              if results and results[-1]['op']=='shutdown': break
-              idle=time.monotonic()+180
+              if results and results[-1]['op']=='shutdown' and report['ok']:
+                  reason='shutdown'
+                  break
+              idle=time.monotonic()+600
+          summary={'run':run,'reason':reason,'ok':reason=='shutdown'}
+          (evidence/'session-end.json').write_text(json.dumps(summary))
+          publish(f'echo2-agent/{run}/session-end.json',summary)
+          print('SESSION END',json.dumps(summary),flush=True)
+          if reason!='shutdown': raise SystemExit(1)
           PY
       - uses: reactivecircus/android-emulator-runner@v2
         env:
