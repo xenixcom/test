@@ -1,0 +1,118 @@
+name: Existing synthetic project ZIP CI
+on:
+  push:
+    branches: [experiment/transport-poc-20261129]
+    paths: ['.github/workflows/existing-project-repro.yml']
+permissions:
+  contents: write
+concurrency:
+  group: existing-project-repro
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install cryptography==45.0.7
+      - name: Fixed synthetic project import and regression
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -u - <<'PY'
+          PUBLIC_KEY="-----BEGIN PUBLIC KEY-----\nMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAxqw/OHdTc+eaEBzpa/ig\nKJvRvTzWkfRo/PJD7bEZHHn8Oc0WqHtyRdF1RhWiVxk8ZP2Jfi6e9A7TTamfrTOL\n/H92FJ43DpLBoC2CPCZR9efhR8mUJpS5U/lhewDpA6LxIoPg/x320T7yo/c9lTnc\nDITYUpJM90bHZS3IUDiS/tnFyDhg8dfYGoZNOeBln9sf9JTs8hiVMh3M2WhHURtU\nJutfi9B7lJE6YG9O8KEHhTwsN3+5ANhaCJm4XZ63rxCCZ0XTo1w0EYkvRSg1C6SW\ntUH9OUKLaJ2g/zjTsXbXbwUeyMarEKpctvzuoE5HManITLVuQ+yfX1NygemajIed\nts7v8/c92AudZZoQoIyNcB7+2iQ2oVvJnZ9LHNa//F37OJ5BWwUaGSKhH1+RWkgf\n/R8qiFcNaywca7XDrt3/7Ev+XPtLqZiW1hI/bgaUkIuFEXgvtgJpltNX948b0icn\n/oCfYQKY1bnn7ix7Bzqc1077mDiIbTAs4HWP9fLJXGb9AgMBAAE=\n-----END PUBLIC KEY-----\n"
+          import os,json,time,base64,hashlib,subprocess,io,zipfile,re
+          from pathlib import Path
+          from cryptography.hazmat.primitives import hashes,serialization
+          from cryptography.hazmat.primitives.asymmetric import rsa,padding
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          repo=os.environ["GITHUB_REPOSITORY"]
+          branch=os.environ["GITHUB_REF_NAME"]
+          run=os.environ["GITHUB_RUN_ID"]
+          attempt=os.environ["GITHUB_RUN_ATTEMPT"]
+          root=f"existing-project-repro/{run}/{attempt}"
+          chat=serialization.load_pem_public_key(PUBLIC_KEY.encode())
+          key=rsa.generate_private_key(public_exponent=65537,key_size=3072)
+          def canonical(obj): return json.dumps(obj,sort_keys=True,separators=(",",":")).encode()
+          def b64(b): return base64.b64encode(b).decode()
+          def dec(s): return base64.b64decode(s,validate=True)
+          def sha(b): return hashlib.sha256(b).hexdigest()
+          def oaep(): return padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None)
+          def pss(): return padding.PSS(mgf=padding.MGF1(hashes.SHA256()),salt_length=32)
+          def gh(args,missing=False):
+              p=subprocess.run(["gh","api"]+args,capture_output=True,text=True,timeout=30)
+              if p.returncode:
+                  if missing and "HTTP 404" in p.stderr:return None
+                  raise RuntimeError("GitHub API failure")
+              return p.stdout
+          def publish(name,obj):
+              gh(["--method","PUT",f"repos/{repo}/contents/{root}/{name}","-f","branch="+branch,"-f","message=Existing project synthetic CI evidence","-f","content="+b64(canonical(obj))])
+          publish("ready.json",dict(run=run,attempt=attempt,public_key=key.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo).decode()))
+          print("READY",flush=True)
+          deadline=time.monotonic()+480
+          while time.monotonic()<deadline:
+              raw=gh([f"repos/{repo}/contents/{root}/command.json?ref={branch}","--jq",".content"],True)
+              if raw is not None: break
+              time.sleep(10)
+          else: raise TimeoutError("request not received")
+          m=json.loads(base64.b64decode(raw))
+          chat.verify(dec(m.pop("signature")),canonical(m),pss(),hashes.SHA256())
+          h=dict(protocol="integrated-v1",run=run,attempt=attempt,direction="request")
+          assert all(m[k]==v for k,v in h.items())
+          assert 1<=len(m["chunks"])<=8
+          parts=[]
+          for i,c in enumerate(m["chunks"]):
+              assert c["index"]==i and re.fullmatch("[0-9a-f]{40}",c["sha"])
+              raw=base64.b64decode(gh([f"repos/{repo}/git/blobs/{c['sha']}","--jq",".content"]))
+              assert len(raw)==c["size"]<=65536
+              assert hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==c["sha"]
+              parts.append(raw)
+          ct=b"".join(parts)
+          assert len(ct)==m["ciphertext_size"] and sha(ct)==m["ciphertext_sha256"]
+          raw=AESGCM(key.decrypt(dec(m["wrapped_key"]),oaep())).decrypt(dec(m["nonce"]),ct,canonical(h))
+          assert sha(raw)=="125562a17d44af65c6512acb0d48d074b2ed2814a7efb23f22668d41fddca2f5"
+          p=Path("project");p.mkdir()
+          names={"app.py","test_app.py","README.md","fixture.bin"}
+          with zipfile.ZipFile(io.BytesIO(raw)) as z:
+              assert len(z.namelist())==len(names) and set(z.namelist())==names
+              assert sum(x.file_size for x in z.infolist())<200000 and z.testzip() is None
+              for n in names:(p/n).write_bytes(z.read(n))
+          before={n:sha((p/n).read_bytes()) for n in sorted(names)}
+          # Only the fixed synthetic fixture is executed, never an arbitrary uploaded project.
+          assert (p/"app.py").read_bytes()==b"def add(a,b):\n    return a-b\n"
+          assert (p/"test_app.py").read_bytes()==b"import unittest\nfrom app import add\nclass TestAdd(unittest.TestCase):\n    def test_add(self): self.assertEqual(add(2,3),5)\n"
+          env={k:v for k,v in os.environ.items() if k not in ("GH_TOKEN","GITHUB_TOKEN")}
+          def test():
+              return subprocess.run(["python","-m","unittest","-v"],cwd=p,env=env,capture_output=True,text=True,timeout=20)
+          initial=test()
+          assert initial.returncode==1 and "AssertionError: -1 != 5" in initial.stderr
+          (p/"app.py").write_bytes(b"def add(a,b):\n    return a+b\n")
+          subprocess.run(["python","-m","py_compile","app.py"],cwd=p,env=env,check=True,timeout=20)
+          final=test()
+          assert final.returncode==0 and "Ran 1 test" in final.stderr
+          after={n:sha((p/n).read_bytes()) for n in sorted(names)}
+          assert all(before[n]==after[n] for n in names-{"app.py"})
+          receipt=dict(input_sha256=sha(raw),chunks=len(parts),run=run,attempt=attempt,before=before,after=after,baseline_exit=initial.returncode,baseline_log=initial.stderr,build_exit=0,test_exit=final.returncode,test_log=final.stderr)
+          out=io.BytesIO()
+          with zipfile.ZipFile(out,"w",zipfile.ZIP_DEFLATED) as z:
+              for n in sorted(names):z.write(p/n,"project/"+n)
+              z.writestr("receipt.json",canonical(receipt))
+          h=dict(protocol="integrated-v1",run=run,attempt=attempt,direction="response")
+          aes=os.urandom(32); nonce=os.urandom(12)
+          ct=AESGCM(aes).encrypt(nonce,out.getvalue(),canonical(h))
+          response=dict(h,wrapped_key=b64(chat.encrypt(aes,oaep())),nonce=b64(nonce),ciphertext_sha256=sha(ct),ciphertext_size=len(ct))
+          response["signature"]=b64(key.sign(canonical(response),pss(),hashes.SHA256()))
+          p=Path("encrypted-output");p.mkdir()
+          (p/"manifest.json").write_bytes(canonical(response))
+          (p/"payload.enc").write_bytes(ct)
+          print("IMPORT / BASELINE FAILURE / FIX / BUILD / TEST / EXPORT PASS",flush=True)
+          
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: existing-project-repro-encrypted
+          path: encrypted-output/
+          retention-days: 1
+          if-no-files-found: error
