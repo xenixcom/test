@@ -27,6 +27,7 @@ jobs:
           (p/"requirements.lock").write_text("# stdlib only; no dependencies\n")
           subprocess.run(["python3","-m","py_compile","app.py"],cwd=p,check=True)
           (p/"app.py").write_text("def revision(): return 2\n")
+          subprocess.run(["python3","-m","py_compile","app.py"],cwd=p,check=True)
           subprocess.run(["python3","test_app.py"],cwd=p,check=True)
           session=os.environ["GITHUB_RUN_ID"]+"-"+os.environ["GITHUB_RUN_ATTEMPT"]
           boot=pathlib.Path("/proc/sys/kernel/random/boot_id").read_text().strip()
