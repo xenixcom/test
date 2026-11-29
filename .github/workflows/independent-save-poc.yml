@@ -1,0 +1,35 @@
+name: Independent checkpoint CI save
+on:
+  push:
+    branches: [experiment/transport-poc-20261129]
+    paths: ['.github/workflows/independent-save-poc.yml']
+permissions:
+  contents: read
+jobs:
+  save:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Build test and checkpoint fixed synthetic fixture
+        run: |
+          python3 - <<'PY'
+          import pathlib, subprocess, hashlib, json, zipfile, os
+          p=pathlib.Path("fixture"); p.mkdir()
+          (p/"app.py").write_text("def revision(): return 1\n")
+          (p/"app.py").write_text("def revision(): return 2\n")
+          (p/"test_app.py").write_text("from app import revision\nassert revision()==2\n")
+          subprocess.run(["python3","-m","py_compile","app.py"],cwd=p,check=True)
+          subprocess.run(["python3","test_app.py"],cwd=p,check=True)
+          files={n:hashlib.sha256((p/n).read_bytes()).hexdigest() for n in ("app.py","test_app.py")}
+          m={"run":os.environ["GITHUB_RUN_ID"],"attempt":os.environ["GITHUB_RUN_ATTEMPT"],"revision":2,"files":files,"boot":pathlib.Path("/proc/sys/kernel/random/boot_id").read_text().strip()}
+          with zipfile.ZipFile("checkpoint.zip","w",zipfile.ZIP_DEFLATED) as z:
+              for n in files: z.write(p/n,n)
+              z.writestr("manifest.json",json.dumps(m,sort_keys=True))
+          print("CHECKPOINT",json.dumps(m),hashlib.sha256(pathlib.Path("checkpoint.zip").read_bytes()).hexdigest())
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: independent-synthetic-checkpoint
+          path: checkpoint.zip
+          retention-days: 1
+          if-no-files-found: error
