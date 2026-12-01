@@ -1,4 +1,4 @@
-name: Echo Linux virtual microphone POC V12 API34 and API35 PCM period sweep
+name: Echo Linux virtual microphone POC V13 API35 HAL property sweep
 on:
   push:
     branches: [experiment/echo-linux-audio-20261201]
@@ -11,14 +11,16 @@ concurrency:
   cancel-in-progress: false
 jobs:
   mic:
-    name: API ${{ matrix.api }} / ${{ matrix.rate }} Hz / ${{ matrix.channels }} ch
+    name: API35 / ${{ matrix.label }} / multiplier ${{ matrix.multiplier }} / latency ${{ matrix.latency }}
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
         include:
-          - {api: 34, rate: 44100, channels: 2}
-          - {api: 35, rate: 44100, channels: 2}
+          - {api: 35, rate: 44100, channels: 2, label: baseline, multiplier: 2, latency: 80, props: ''}
+          - {api: 35, rate: 44100, channels: 2, label: A, multiplier: 4, latency: 80, props: '-prop ro.hardware.audio.tinyalsa.period_size_multiplier=4'}
+          - {api: 35, rate: 44100, channels: 2, label: B, multiplier: 8, latency: 80, props: '-prop ro.hardware.audio.tinyalsa.period_size_multiplier=8'}
+          - {api: 35, rate: 44100, channels: 2, label: C, multiplier: 2, latency: 160, props: '-prop ro.hardware.audio.tinyalsa.host_latency_ms=160'}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -85,10 +87,10 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
-          emulator-options: -no-snapshot -gpu swiftshader_indirect -no-boot-anim -allow-host-audio
-          script: bash audio-platform-probe.sh
+          emulator-options: -no-snapshot -gpu swiftshader_indirect -no-boot-anim -allow-host-audio ${{ matrix.props }}
+          script: bash audio-property-probe.sh ${{ matrix.multiplier }} ${{ matrix.latency }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: echo-linux-audio-v12-api${{ matrix.api }}-${{ matrix.rate }}-${{ matrix.channels }}
+          name: echo-linux-audio-v13-${{ matrix.label }}
           path: audio-evidence/
