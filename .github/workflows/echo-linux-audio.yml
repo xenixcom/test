@@ -1,4 +1,4 @@
-name: Echo Linux virtual microphone POC V17 API35 serial HAL property sweep
+name: Echo Linux virtual microphone POC V18 API35 ABAB multiplier repeatability
 on:
   push:
     branches: [experiment/echo-linux-audio-20261201]
@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   mic:
-    name: API35 / five-case serial sweep
+    name: API35 / multiplier ABAB
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -85,11 +85,11 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-snapshot -gpu swiftshader_indirect -no-boot-anim -allow-host-audio ${{ matrix.props }}
-          script: bash audio-vendor-sweep.sh
+          script: bash audio-vendor-repeat.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: echo-linux-audio-v17
+          name: echo-linux-audio-v18
           path: |
             audio-evidence/
-            v17-results/
+            v18-results/
