@@ -3,7 +3,7 @@ set -uo pipefail
 mkdir -p audio-evidence || exit 2
 expected_multiplier="$1"
 expected_latency="$2"
-expected_count=4
+expected_count="${3:-4}"
 # ro.* may be rejected at boot; read back before any recording.
 {
   adb shell getprop ro.build.fingerprint
@@ -48,6 +48,6 @@ probe_rc=$?
 adb logcat -b all -d -v threadtime > audio-evidence/audio-record-logcat.txt
 log_rc=$?
 grep -E 'pcmRead:|TinyalsaSource::|EchoMic' audio-evidence/audio-record-logcat.txt || true
-printf 'V14_PROBE_EXIT=%s LOGCAT_EXIT=%s\n' "$probe_rc" "$log_rc"
+printf 'V17_PROBE_EXIT=%s LOGCAT_EXIT=%s\n' "$probe_rc" "$log_rc"
 if [ "$log_rc" -ne 0 ]; then exit 2; fi
 exit "$probe_rc"
