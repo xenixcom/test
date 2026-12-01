@@ -1,4 +1,4 @@
-import json, subprocess as sp, time, pathlib, math, array, sys, wave, re, threading
+import json, subprocess as sp, time, pathlib, math, array, sys, wave, re, threading, hashlib
 out=pathlib.Path("audio-evidence");out.mkdir(exist_ok=True)
 app="io.ionic.echo"
 project=pathlib.Path("source/Echo")
@@ -61,13 +61,25 @@ print("V19_INVENTORY",json.dumps(inventory),flush=True)
 # Explicit paths derived from actual /proc/asound/pcm, not assumed card0.
 pcm=ds("cat /proc/asound/pcm")
 devices=[(int(c),int(d)) for c,d in re.findall(r"(?m)^(\d+)-(\d+):[^\n]*capture\s+[1-9]",pcm.get("stdout",""))]
+tree=ds("ls -laR /proc/asound; echo TREE_FIND; find /proc/asound -maxdepth 5 -print; echo KERNEL_CONFIG; if [ -r /proc/config.gz ]; then zcat /proc/config.gz | grep -E 'CONFIG_SND_(PROC_FS|VERBOSE_PROCFS|DEBUG|PCM)'; else echo CONFIG_UNAVAILABLE; fi",20)
+save("live-proc-tree.json",tree)
+print("V19_1_PROC_TREE",json.dumps(tree),flush=True)
 dirs=[]
+discovery=[]
 for c,d in devices:
     base=f"/proc/asound/card{c}/pcm{d}c"
-    r=ds(f"ls -d {base}/sub[0-9]*")
-    dirs.extend(x for x in r.get("stdout","").splitlines() if re.fullmatch(r"/proc/asound/card\d+/pcm\d+c/sub\d+",x.strip()))
+    r=ds(f"ls -la {base}; for p in {base}/sub*; do if [ -d \"$p\" ]; then echo SUBSTREAM=$p; ls -la \"$p\"; fi; done")
+    discovery.append(r)
+    dirs.extend(re.findall(r"(?m)^SUBSTREAM=(/proc/asound/card\d+/pcm\d+c/sub\d+)\s*$",r.get("stdout","")))
+    # The driver reports the number of capture substreams in /proc/asound/pcm.
+    # Even if procfs omits the directories, explicitly probe the expected paths
+    # and retain their individual read failures instead of silently skipping.
+    m=re.search(rf"(?m)^0*{c}-0*{d}:[^\n]*capture\s+(\d+)",pcm.get("stdout",""))
+    if m:
+        dirs.extend(f"{base}/sub{i}" for i in range(min(int(m.group(1)),16)))
 dirs=sorted(set(dirs))
-print("V19_CAPTURE_PATHS",json.dumps({"devices":devices,"paths":dirs}),flush=True)
+save("live-discovery.json",{"devices":devices,"candidate_paths":dirs,"commands":discovery})
+print("V19_CAPTURE_PATHS",json.dumps({"devices":devices,"candidate_paths":dirs,"commands":discovery}),flush=True)
 # Capture all available read-only fields; preserve failures per file, no guesses.
 parts=["echo GUEST_EPOCH; date +%s.%N; echo GUEST_UPTIME; cat /proc/uptime"]
 for d in dirs:
@@ -86,6 +98,48 @@ def sample(f,stop):
             stop.wait(.5)
     print("V19_SAMPLER_END",f,count,flush=True)
 
+# Verify the completed file on both sides of ADB. Do not restart recording on a
+# transport failure: preserve the exact same guest recording and retry read only.
+def guest_identity():
+    r=ds("cat /proc/sys/kernel/random/boot_id",5)
+    return r.get("stdout","").strip() if r.get("exit")==0 else ""
+def file_meta():
+    r=ds(f"run-as {app} stat -c %s files/probe.raw; a=$?; run-as {app} sha256sum files/probe.raw; b=$?; echo META_RC=$a,$b",10)
+    lines=r.get("stdout","").splitlines()
+    size=None; digest=None
+    if r.get("exit")==0 and "META_RC=0,0" in lines:
+        if lines and re.fullmatch(r"\d+",lines[0]):size=int(lines[0])
+        if len(lines)>1:
+            m=re.fullmatch(r"([0-9a-fA-F]{64})\s+\S+",lines[1])
+            if m:digest=m.group(1).lower()
+    return dict(command=r,size=size,sha256=digest)
+def fetch_verified(f,boot):
+    attempts=[]
+    for attempt in range(1,5):
+        before=file_meta()
+        ident_before=guest_identity()
+        row=dict(attempt=attempt,before=before,boot_before=ident_before,expected_boot=boot)
+        try:
+            p=sp.run(["adb","exec-out","run-as",app,"cat","files/probe.raw"],capture_output=True,timeout=20)
+            raw=p.stdout
+            (out/f"guest-{f}-attempt-{attempt}.raw").write_bytes(raw)
+            row.update(exit=p.returncode,host_size=len(raw),host_sha256=hashlib.sha256(raw).hexdigest(),stderr=p.stderr.decode(errors="replace"))
+        except (OSError,sp.TimeoutExpired) as e:
+            raw=None;row["error"]=str(e)
+        after=file_meta()
+        ident_after=guest_identity()
+        row.update(after=after,boot_after=ident_after)
+        row["integrity_ok"]=bool(raw is not None and row.get("exit")==0 and boot and ident_before==ident_after==boot and before["size"] is not None and before["sha256"] is not None and before["size"]==after["size"]==len(raw) and before["sha256"]==after["sha256"]==row.get("host_sha256"))
+        attempts.append(row)
+        save(f"transfer-{f}.json",attempts)
+        print("V19_1_TRANSFER",f,json.dumps(row),flush=True)
+        if row["integrity_ok"]:
+            return raw,"verified" if len(raw)==576000 else "guest_length_mismatch"
+        if ident_before and ident_before!=boot or ident_after and ident_after!=boot:
+            return None,"boot_identity_changed"
+        time.sleep(2)
+    return None,"transfer_unverified"
+
 adb("install","-r",str(project/"android/app/build/outputs/apk/debug/app-debug.apk"))
 adb("shell","pm","grant",app,"android.permission.RECORD_AUDIO")
 # Explicitly enable host microphone after boot.
@@ -95,12 +149,15 @@ run("pactl","set-source-volume","echo_in.monitor","100%")
 run("pactl","list","short","sources")
 report=[]
 host_report=[]
+case_results=[]
 for f in [0,733,1237]:
     adb("shell","am","force-stop",app)
     adb("shell","run-as",app,"rm","-f","files/probe.done","files/probe.raw")
     wav=wavefile(f)
     player=sp.Popen(["paplay","--device=echo_in",str(wav)])
     stop=None; sampler=None
+    boot=guest_identity()
+    if not boot:raise RuntimeError("boot identity unavailable before recording")
     try:
         time.sleep(1)
         hp=out/f"host-{f}.raw"
@@ -144,11 +201,21 @@ for f in [0,733,1237]:
         else:raise RuntimeError("record timeout")
         print("V19_RECORD_DONE",f,time.time_ns(),flush=True)
         stop.set(); sampler.join(timeout=12)
-        raw=adb("exec-out","run-as",app,"cat","files/probe.raw",capture_output=True).stdout
-        (out/f"guest-{f}.raw").write_bytes(raw)
-        report.append(measure(raw,f))
-        print("PCM",report[-1],flush=True)
-        (out/"report.json").write_text(json.dumps(report,indent=2))
+        if sampler.is_alive():raise RuntimeError("sampler still active before transfer")
+        raw,integrity=fetch_verified(f,boot)
+        result={"frequency":f,"integrity":integrity}
+        if raw is not None:
+            (out/f"guest-{f}.raw").write_bytes(raw)
+            result["guest_bytes"]=len(raw)
+        if integrity=="verified":
+            report.append(measure(raw,f))
+            result["metrics"]=report[-1]
+            print("PCM",report[-1],flush=True)
+            save("report.json",report)
+        case_results.append(result)
+        save("case-results.json",case_results)
+        print("V19_1_CASE_RESULT",json.dumps(result),flush=True)
+        if integrity=="boot_identity_changed":raise RuntimeError("boot identity changed; stop experiment")
     finally:
         if stop is not None:stop.set()
         if sampler is not None:sampler.join(timeout=12)
@@ -157,6 +224,7 @@ for f in [0,733,1237]:
         except sp.TimeoutExpired:player.kill()
     adb("shell","am","force-stop",app)
 save("live-after.json",{"pcm":ds(snapshot_cmd),"dmesg":ds("dmesg",15),"pulse":diag(["pactl","list","source-outputs"])})
+if len(report)!=3:raise RuntimeError("V19_1_INCOMPLETE_VERIFIED_PCM: inspect case-results.json and transfer evidence")
 silence,a,b=report
 for row,target,other in [(a,"733","1237"),(b,"1237","733")]:
     amp=row["amplitude"][target]
