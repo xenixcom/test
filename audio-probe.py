@@ -32,8 +32,8 @@ adb("install","-r",str(project/"android/app/build/outputs/apk/debug/app-debug.ap
 adb("shell","pm","grant",app,"android.permission.RECORD_AUDIO")
 # Explicitly enable host microphone after boot.
 print(adb("emu","avd","hostmicon",capture_output=True,text=True).stdout,flush=True)
-run("pactl","set-source-mute","echo_mic","0")
-run("pactl","set-source-volume","echo_mic","100%")
+run("pactl","set-source-mute","echo_in.monitor","0")
+run("pactl","set-source-volume","echo_in.monitor","100%")
 run("pactl","list","short","sources")
 report=[]
 host_report=[]
@@ -46,7 +46,7 @@ for f in [0,733,1237]:
         time.sleep(1)
         hp=out/f"host-{f}.raw"
         with hp.open("wb") as hf:
-            recorder=sp.Popen(["parec","--device=echo_mic","--raw","--format=s16le","--rate=48000","--channels=1"],stdout=hf)
+            recorder=sp.Popen(["parec","--device=echo_in.monitor","--raw","--format=s16le","--rate=48000","--channels=1"],stdout=hf)
             try:
                 time.sleep(7)
             finally:
