@@ -1,4 +1,4 @@
-name: Echo Linux virtual microphone POC V3 stereo 44100
+name: Echo Linux virtual microphone POC V4 direct monitor stereo 44100
 on:
   push:
     branches: [experiment/echo-linux-audio-20261201]
@@ -27,17 +27,16 @@ jobs:
           pactl info
           pactl load-module module-null-sink sink_name=echo_in format=s16le rate=44100 channels=2
           pactl load-module module-null-sink sink_name=echo_out format=s16le rate=44100 channels=2
-          pactl load-module module-remap-source master=echo_in.monitor source_name=echo_mic rate=44100 channels=2
-          pactl set-default-source echo_mic
+          pactl set-default-source echo_in.monitor
           pactl set-default-sink echo_out
           pactl list short sources
           pactl list short sinks
           Xvfb :99 -screen 0 1280x800x24 > /tmp/echo-xvfb.log 2>&1 &
           echo DISPLAY=:99 >> "$GITHUB_ENV"
           echo QEMU_AUDIO_DRV=pa >> "$GITHUB_ENV"
-          echo QEMU_PA_SOURCE=echo_mic >> "$GITHUB_ENV"
+          echo QEMU_PA_SOURCE=echo_in.monitor >> "$GITHUB_ENV"
           echo QEMU_PA_SINK=echo_out >> "$GITHUB_ENV"
-          echo PULSE_SOURCE=echo_mic >> "$GITHUB_ENV"
+          echo PULSE_SOURCE=echo_in.monitor >> "$GITHUB_ENV"
           echo PULSE_SINK=echo_out >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
@@ -83,5 +82,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: echo-linux-audio-evidence-v3
+          name: echo-linux-audio-evidence-v4
           path: audio-evidence/
