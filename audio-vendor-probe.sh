@@ -10,7 +10,7 @@ root() {
 bootwait() {
   timeout 90 adb wait-for-device
   for i in $(seq 1 90); do
-    if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then return 0; fi
+    if [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = 1 ]; then return 0; fi
     sleep 2
   done
   return 1
@@ -29,11 +29,35 @@ if n!=1: raise SystemExit('Unexpected original property; abort')
 Path('audio-evidence/vendor-build.prop.modified').write_bytes(s)
 PY
 adb shell 'ls -lZ /vendor/build.prop; mount | grep vendor'
-# Try remount first; no automatic verity changes.
+# Remount may disable verity and require reboot for overlayfs.
 if ! timeout 90 adb remount; then
   echo REMOUNT_FAILED
   exit 2
 fi
+echo REMOUNT_INITIAL_COMPLETE
+old_boot=$(adb shell cat /proc/sys/kernel/random/boot_id | tr -d '\r')
+timeout 30 adb reboot
+bootwait
+root
+new_boot=$(adb shell cat /proc/sys/kernel/random/boot_id | tr -d '\r')
+if [ -z "$new_boot" ] || [ "$old_boot" = "$new_boot" ]; then
+  echo FIRST_REBOOT_NOT_CONFIRMED
+  exit 2
+fi
+echo FIRST_REBOOT_CONFIRMED
+if ! timeout 90 adb remount; then
+  echo SECOND_REMOUNT_FAILED
+  exit 2
+fi
+adb shell 'mount | grep vendor'
+# Confirm writable mount in the same shell namespace used for the edit.
+if ! adb shell 'awk '\''$2=="/vendor" && $4 ~ /(^|,)rw(,|$)/ {ok=1} END {exit !ok}'\'' /proc/mounts'; then
+  echo VENDOR_NOT_RW
+  exit 2
+fi
+echo VENDOR_RW_CONFIRMED
+adb pull /vendor/build.prop audio-evidence/vendor-build.prop.before-edit
+cmp audio-evidence/vendor-build.prop.original audio-evidence/vendor-build.prop.before-edit
 adb push audio-evidence/vendor-build.prop.modified /data/local/tmp/echo-build.prop
 # Overwrite contents in place to preserve file metadata.
 if ! adb shell 'cat /data/local/tmp/echo-build.prop > /vendor/build.prop && sync'; then
@@ -43,9 +67,13 @@ fi
 adb pull /vendor/build.prop audio-evidence/vendor-build.prop.readback
 cmp audio-evidence/vendor-build.prop.modified audio-evidence/vendor-build.prop.readback
 echo VENDOR_FILE_READBACK_MATCH
+old_boot=$(adb shell cat /proc/sys/kernel/random/boot_id | tr -d '\r')
 timeout 30 adb reboot
 bootwait
 root
+new_boot=$(adb shell cat /proc/sys/kernel/random/boot_id | tr -d '\r')
+if [ -z "$new_boot" ] || [ "$old_boot" = "$new_boot" ]; then echo SECOND_REBOOT_NOT_CONFIRMED; exit 2; fi
+echo SECOND_REBOOT_CONFIRMED
 adb pull /vendor/build.prop audio-evidence/vendor-build.prop.after-reboot
 cmp audio-evidence/vendor-build.prop.modified audio-evidence/vendor-build.prop.after-reboot
 echo VENDOR_REBOOT_FILE_MATCH
