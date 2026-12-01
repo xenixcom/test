@@ -1,4 +1,4 @@
-name: Echo Linux virtual microphone POC V4 direct monitor stereo 44100
+name: Echo Linux virtual microphone POC V5 API 33 direct monitor stereo 44100
 on:
   push:
     branches: [experiment/echo-linux-audio-20261201]
@@ -73,7 +73,7 @@ jobs:
       - name: Boot audio-enabled emulator and record
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 35
+          api-level: 33
           arch: x86_64
           target: google_apis
           disable-animations: true
@@ -82,5 +82,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: echo-linux-audio-evidence-v4
+          name: echo-linux-audio-evidence-v5
           path: audio-evidence/
