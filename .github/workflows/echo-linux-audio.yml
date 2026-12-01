@@ -1,4 +1,4 @@
-name: Echo Linux virtual microphone POC
+name: Echo Linux virtual microphone POC V2
 on:
   push:
     branches: [experiment/echo-linux-audio-20261201]
@@ -83,5 +83,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: echo-linux-audio-evidence
+          name: echo-linux-audio-evidence-v2
           path: audio-evidence/
