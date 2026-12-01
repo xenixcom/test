@@ -1,0 +1,87 @@
+name: Echo Linux virtual microphone POC
+on:
+  push:
+    branches: [experiment/echo-linux-audio-20261201]
+    paths: ['.github/workflows/echo-linux-audio.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: echo-linux-audio
+  cancel-in-progress: false
+jobs:
+  mic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare isolated audio and KVM
+        run: |
+          set -euxo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y pulseaudio pulseaudio-utils xvfb libpulse0
+          pulseaudio --start --exit-idle-time=-1
+          pactl info
+          pactl load-module module-null-sink sink_name=echo_in rate=48000 channels=1
+          pactl load-module module-null-sink sink_name=echo_out rate=48000 channels=2
+          pactl load-module module-remap-source master=echo_in.monitor source_name=echo_mic
+          pactl set-default-source echo_mic
+          pactl set-default-sink echo_out
+          pactl list short sources
+          pactl list short sinks
+          Xvfb :99 -screen 0 1280x800x24 > /tmp/echo-xvfb.log 2>&1 &
+          echo DISPLAY=:99 >> "$GITHUB_ENV"
+          echo QEMU_AUDIO_DRV=pa >> "$GITHUB_ENV"
+          echo QEMU_PA_SOURCE=echo_mic >> "$GITHUB_ENV"
+          echo QEMU_PA_SINK=echo_out >> "$GITHUB_ENV"
+          echo PULSE_SOURCE=echo_mic >> "$GITHUB_ENV"
+          echo PULSE_SINK=echo_out >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: Echo-agent-v8
+          run-id: 46168726655
+          github-token: ${{ github.token }}
+          path: evidence
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build dedicated microphone probe
+        run: |
+          set -euxo pipefail
+          unzip -q evidence/Echo.zip -d source
+          main=$(find source/Echo/android/app/src/main -name MainActivity.java -print -quit)
+          test -n "$main"
+          grep -q 'package io.ionic.echo;' "$main"
+          cp EchoMicActivity.java "$main"
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('source/Echo/android/app/src/main/AndroidManifest.xml')
+          s=p.read_text()
+          if 'android.permission.RECORD_AUDIO' not in s:
+              s=s.replace('</manifest>', '<uses-permission android:name="android.permission.RECORD_AUDIO" /></manifest>')
+              p.write_text(s)
+          PY
+          cd source/Echo
+          npm ci
+          npm run build
+          npx cap sync android
+          cd android
+          bash gradlew assembleDebug
+      - name: Boot audio-enabled emulator and record
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-snapshot -gpu swiftshader_indirect -no-boot-anim -allow-host-audio
+          script: python3 audio-probe.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: echo-linux-audio-evidence
+          path: audio-evidence/
