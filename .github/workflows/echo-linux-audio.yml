@@ -1,4 +1,4 @@
-name: Echo Linux virtual microphone POC V11 API34 and API35 direct ALSA
+name: Echo Linux virtual microphone POC V12 API34 and API35 PCM period sweep
 on:
   push:
     branches: [experiment/echo-linux-audio-20261201]
@@ -90,5 +90,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: echo-linux-audio-v11-api${{ matrix.api }}-${{ matrix.rate }}-${{ matrix.channels }}
+          name: echo-linux-audio-v12-api${{ matrix.api }}-${{ matrix.rate }}-${{ matrix.channels }}
           path: audio-evidence/
