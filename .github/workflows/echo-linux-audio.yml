@@ -1,4 +1,4 @@
-name: Echo Linux virtual microphone POC V9 API32 and API37 comparison
+name: Echo Linux virtual microphone POC V10 API31 comparison
 on:
   push:
     branches: [experiment/echo-linux-audio-20261201]
@@ -17,8 +17,7 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          - {api: 32, rate: 44100, channels: 2}
-          - {api: 37, rate: 44100, channels: 2}
+          - {api: 31, rate: 44100, channels: 2}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -90,5 +89,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: echo-linux-audio-v9-api${{ matrix.api }}-${{ matrix.rate }}-${{ matrix.channels }}
+          name: echo-linux-audio-v10-api${{ matrix.api }}-${{ matrix.rate }}-${{ matrix.channels }}
           path: audio-evidence/
