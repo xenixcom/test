@@ -25,7 +25,7 @@ shell("am force-stop io.ionic.echo")
 cmd(["adb","root"])
 cmd(["adb","wait-for-device"],60)
 root=shell("id")
-usage=shell("command -v tinycap; tinycap --help 2>&1; cat /proc/asound/cards; cat /proc/asound/pcm; ls -l /dev/snd")
+usage=shell("command -v tinycap; tinycap 2>&1; cat /proc/asound/cards; cat /proc/asound/pcm; ls -l /dev/snd")
 shell("getprop | grep -E 'audio|tinyalsa'")
 helptext=(usage.stdout+usage.stderr) if usage else ""
 duration_flag="-T" if "-T" in helptext else "-t" if "-t" in helptext else None
@@ -57,9 +57,15 @@ for channels,period in [(1,p) for p in [192,384,768,1024,2048]]+[(2,1024)]:
             if duration_flag:args += [duration_flag,"6"]
             started=time.monotonic()
             timed_out=False
+            controlled_stop=False
             p=sp.Popen(args,stdout=sp.PIPE,stderr=sp.STDOUT,text=True)
             time.sleep(1)
             state=snap()
+            if not duration_flag:
+                time.sleep(max(0,6-(time.monotonic()-started)))
+                if p.poll() is None:
+                    controlled_stop=True
+                    shell("pkill -INT tinycap")
             try: msg,_=p.communicate(timeout=max(1,10-(time.monotonic()-started)))
             except sp.TimeoutExpired:
                 timed_out=True
@@ -70,7 +76,7 @@ for channels,period in [(1,p) for p in [192,384,768,1024,2048]]+[(2,1024)]:
             print("TINYCAP",channels,hz,p.returncode,msg,flush=True)
             with log.open("a") as f:f.write(f"TINYCAP {channels} {hz} rc={p.returncode} {msg}\n")
             pulled=cmd(["adb","pull",remote,str(local)])
-            row={"channels":channels,"period_requested":period,"period_count_requested":4,"frequency":hz,"exit":p.returncode,"timed_out":timed_out,"elapsed":round(elapsed,3),"status_read_exit":state.returncode if state else None}
+            row={"channels":channels,"period_requested":period,"period_count_requested":4,"frequency":hz,"exit":p.returncode,"timed_out":timed_out,"controlled_stop":controlled_stop,"elapsed":round(elapsed,3),"status_read_exit":state.returncode if state else None}
             if state:
                 row["pcm_state"]=state.stdout
             try:
