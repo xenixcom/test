@@ -1,4 +1,4 @@
-name: Echo Linux virtual microphone POC V13 API35 HAL property sweep
+name: Echo Linux virtual microphone POC V14 API35 root property verification
 on:
   push:
     branches: [experiment/echo-linux-audio-20261201]
@@ -17,10 +17,7 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          - {api: 35, rate: 44100, channels: 2, label: baseline, multiplier: 2, latency: 80, props: ''}
           - {api: 35, rate: 44100, channels: 2, label: A, multiplier: 4, latency: 80, props: '-prop ro.hardware.audio.tinyalsa.period_size_multiplier=4'}
-          - {api: 35, rate: 44100, channels: 2, label: B, multiplier: 8, latency: 80, props: '-prop ro.hardware.audio.tinyalsa.period_size_multiplier=8'}
-          - {api: 35, rate: 44100, channels: 2, label: C, multiplier: 2, latency: 160, props: '-prop ro.hardware.audio.tinyalsa.host_latency_ms=160'}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -92,5 +89,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: echo-linux-audio-v13-${{ matrix.label }}
+          name: echo-linux-audio-v14-${{ matrix.label }}
           path: audio-evidence/
