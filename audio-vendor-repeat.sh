@@ -2,9 +2,33 @@
 set -euo pipefail
 mkdir -p audio-evidence
 root() {
-  timeout 30 adb root
-  timeout 60 adb wait-for-device
-  adb shell id | grep 'uid=0(root)'
+  local expected="${1:-}" attempt state identity actual ready
+  for attempt in $(seq 1 12); do
+    echo "V18_1_ROOT_ATTEMPT $attempt"
+    state=$(timeout 5 adb get-state 2>&1 || true)
+    if [ "$state" = device ]; then
+      identity=$(timeout 5 adb shell id 2>&1 || true)
+      if [[ "$identity" != *"uid=0(root)"* ]]; then
+        timeout 10 adb root || true
+        timeout 10 adb wait-for-device || true
+      fi
+      sleep 2
+      identity=$(timeout 5 adb shell id 2>&1 || true)
+      actual=$(timeout 5 adb shell cat /proc/sys/kernel/random/boot_id 2>/dev/null | tr -d '\r' || true)
+      ready=$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+      if [[ "$identity" == *"uid=0(root)"* ]] && [ -n "$actual" ] && [ "$ready" = 1 ] && { [ -z "$expected" ] || [ "$expected" = "$actual" ]; }; then
+        sleep 2
+        if [ "$(timeout 5 adb get-state 2>/dev/null || true)" = device ] && [ "$(timeout 5 adb shell cat /proc/sys/kernel/random/boot_id 2>/dev/null | tr -d '\r' || true)" = "$actual" ] && [[ "$(timeout 5 adb shell id 2>/dev/null || true)" == *"uid=0(root)"* ]]; then
+          echo "V18_1_ROOT_STABLE attempt=$attempt boot=$actual"
+          return 0
+        fi
+      fi
+    fi
+    echo "V18_1_ROOT_RETRY attempt=$attempt state=$state"
+    sleep 3
+  done
+  echo V18_1_ROOT_STABILITY_FAILED
+  return 2
 }
 reboot_checked() {
   local old new
@@ -15,7 +39,7 @@ reboot_checked() {
   for i in $(seq 1 90); do
     new=$(timeout 10 adb shell cat /proc/sys/kernel/random/boot_id 2>/dev/null | tr -d '\r' || true)
     if [ -n "$new" ] && [ "$old" != "$new" ] && [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = 1 ]; then
-      root
+      root "$new"
       echo "REBOOT_CONFIRMED $old -> $new"
       return 0
     fi
