@@ -1,4 +1,4 @@
-name: Echo Linux virtual microphone POC V15 API35 writable vendor property
+name: Echo Linux virtual microphone POC V16 API35 vendor overlay reboot
 on:
   push:
     branches: [experiment/echo-linux-audio-20261201]
@@ -89,5 +89,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: echo-linux-audio-v15-${{ matrix.label }}
+          name: echo-linux-audio-v16-${{ matrix.label }}
           path: audio-evidence/
