@@ -1,4 +1,4 @@
-name: Echo Linux virtual microphone POC V20 API33 baseline and ten-cycle recording lifecycle
+name: Echo Linux virtual microphone POC V21 API33 five client recording formats
 on:
   push:
     branches: [experiment/echo-linux-audio-20261201]
@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   mic:
-    name: API${{ matrix.api }} / baseline + lifecycle
+    name: API${{ matrix.api }} / baseline + format matrix
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Validate diagnostic script syntax
-        run: python3 -m py_compile audio-probe.py audio-lifecycle-probe.py && bash -n audio-lifecycle-wrapper.sh
+        run: python3 -m py_compile audio-probe.py audio-format-probe.py && bash -n audio-format-wrapper.sh
       - name: Prepare isolated audio and KVM
         run: |
           set -euxo pipefail
@@ -79,13 +79,13 @@ jobs:
           npx cap sync android
           cd android
           bash gradlew assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk /tmp/echo-v20-baseline.apk
+          cp app/build/outputs/apk/debug/app-debug.apk /tmp/echo-v21-baseline.apk
           cd "$GITHUB_WORKSPACE"
-          cp EchoLifecycleActivity.java "$main"
+          cp EchoFormatActivity.java "$main"
           cd source/Echo/android
           bash gradlew assembleDebug
           mv app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/app-lifecycle.apk
-          cp /tmp/echo-v20-baseline.apk app/build/outputs/apk/debug/app-debug.apk
+          cp /tmp/echo-v21-baseline.apk app/build/outputs/apk/debug/app-debug.apk
           sha256sum app/build/outputs/apk/debug/app-{debug,lifecycle}.apk
       - name: Boot audio-enabled emulator and record
         uses: reactivecircus/android-emulator-runner@v2
@@ -95,10 +95,10 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-snapshot -gpu swiftshader_indirect -no-boot-anim -allow-host-audio
-          script: bash audio-lifecycle-wrapper.sh
+          script: bash audio-format-wrapper.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: echo-linux-audio-v20-api${{ matrix.api }}
+          name: echo-linux-audio-v21-api${{ matrix.api }}
           path: |
             audio-evidence/
