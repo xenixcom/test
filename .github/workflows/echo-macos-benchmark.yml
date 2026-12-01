@@ -1,0 +1,64 @@
+name: Echo macOS Android benchmark
+on:
+  push:
+    branches: [experiment/echo-macos-benchmark-20261201]
+    paths: ['.github/workflows/echo-macos-benchmark.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: echo-macos-benchmark
+  cancel-in-progress: false
+jobs:
+  benchmark:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host diagnostics
+        run: |
+          date -u
+          uname -a
+          sw_vers
+          sysctl -n hw.ncpu hw.memsize
+      - uses: actions/download-artifact@v4
+        with:
+          name: Echo-agent-v8
+          run-id: 46168726655
+          github-token: ${{ github.token }}
+          path: evidence
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Prepare archived Echo source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          unzip -q evidence/Echo.zip -d source
+          cd source/Echo
+          gh api repos/xenixcom/test/git/blobs/ee0794db656d3053069c2df80b7ed580ee76013a --jq .content | base64 -D > src/views/HomePage.vue
+          node --version
+          npm --version
+          time npm ci
+          time npm run build
+          time npx cap sync android
+          emulator -accel-check || true
+      - name: Boot Android and benchmark build and install
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: |
+            python3 benchmark.py
+        env:
+          JAVA_HOME: ${{ env.JAVA_HOME }}
+      - name: Upload timing evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: echo-macos-timing
+          path: timing.json
