@@ -1,4 +1,4 @@
-name: Echo Linux virtual microphone POC V18.1 API35 ABAB multiplier repeatability
+name: Echo Linux virtual microphone POC V19 API34 API35 live PCM diagnostics
 on:
   push:
     branches: [experiment/echo-linux-audio-20261201]
@@ -11,13 +11,14 @@ concurrency:
   cancel-in-progress: false
 jobs:
   mic:
-    name: API35 / multiplier ABAB
+    name: API${{ matrix.api }} / live PCM
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
         include:
-          - {api: 35, rate: 44100, channels: 2, label: A, multiplier: 4, latency: 80, props: '-writable-system'}
+          - {api: 34, rate: 44100, channels: 2}
+          - {api: 35, rate: 44100, channels: 2}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -84,12 +85,11 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
-          emulator-options: -no-snapshot -gpu swiftshader_indirect -no-boot-anim -allow-host-audio ${{ matrix.props }}
-          script: bash audio-vendor-repeat.sh
+          emulator-options: -no-snapshot -gpu swiftshader_indirect -no-boot-anim -allow-host-audio
+          script: bash audio-live-wrapper.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: echo-linux-audio-v18-1
+          name: echo-linux-audio-v19-api${{ matrix.api }}
           path: |
             audio-evidence/
-            v18-results/
