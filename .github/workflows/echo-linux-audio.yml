@@ -1,4 +1,4 @@
-name: Echo Linux virtual microphone POC V6 format and HAL comparison
+name: Echo Linux virtual microphone POC V7 matched HAL diagnostics
 on:
   push:
     branches: [experiment/echo-linux-audio-20261201]
@@ -17,9 +17,6 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          - {api: 33, rate: 44100, channels: 1}
-          - {api: 33, rate: 48000, channels: 2}
-          - {api: 33, rate: 48000, channels: 1}
           - {api: 33, rate: 44100, channels: 2}
           - {api: 35, rate: 44100, channels: 2}
     runs-on: ubuntu-latest
@@ -93,5 +90,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: echo-linux-audio-v6-api${{ matrix.api }}-${{ matrix.rate }}-${{ matrix.channels }}
+          name: echo-linux-audio-v7-api${{ matrix.api }}-${{ matrix.rate }}-${{ matrix.channels }}
           path: audio-evidence/
