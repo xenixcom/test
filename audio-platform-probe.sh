@@ -32,9 +32,14 @@ diagnose() {
   echo 'DIAGNOSTIC_COLLECTION_COMPLETE'
 } 2>&1 | tee audio-evidence/platform-diagnostics.txt
 diag_rc=$?
+adb logcat -b all -c || true
 python3 audio-probe.py
 probe_rc=$?
+python3 audio-alsa-probe.py
+alsa_rc=$?
+printf 'DIRECT_ALSA_EXIT=%s\n' "$alsa_rc"
 printf 'DIAGNOSTIC_PIPELINE_EXIT=%s PROBE_EXIT=%s\n' "$diag_rc" "$probe_rc"
 if ! grep -q '^DIAGNOSTIC_COLLECTION_COMPLETE$' audio-evidence/platform-diagnostics.txt; then exit 2; fi
 if [ "$diag_rc" -ne 0 ]; then exit 2; fi
+if [ "$alsa_rc" -ne 0 ]; then exit 2; fi
 exit "$probe_rc"
