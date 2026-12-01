@@ -30,19 +30,47 @@ def measure(raw,f):
     return {"frequency":f,"samples":len(a),"rms":round(rms,2),"amplitude":{str(h):amplitude(h) for h in [220,440,733,1237]}}
 adb("install","-r",str(project/"android/app/build/outputs/apk/debug/app-debug.apk"))
 adb("shell","pm","grant",app,"android.permission.RECORD_AUDIO")
+# Explicitly enable host microphone after boot.
+print(adb("emu","avd","hostmicon",capture_output=True,text=True).stdout,flush=True)
+run("pactl","set-source-mute","echo_mic","0")
+run("pactl","set-source-volume","echo_mic","100%")
+run("pactl","list","short","sources")
 report=[]
+host_report=[]
 for f in [0,733,1237]:
     adb("shell","am","force-stop",app)
     adb("shell","run-as",app,"rm","-f","files/probe.done","files/probe.raw")
     wav=wavefile(f)
     player=sp.Popen(["paplay","--device=echo_in",str(wav)])
     try:
-        time.sleep(2)
+        time.sleep(1)
+        hp=out/f"host-{f}.raw"
+        with hp.open("wb") as hf:
+            recorder=sp.Popen(["parec","--device=echo_mic","--raw","--format=s16le","--rate=48000","--channels=1"],stdout=hf)
+            try:
+                time.sleep(7)
+            finally:
+                recorder.terminate()
+                recorder.wait(timeout=5)
+        hraw=hp.read_bytes()[:576000]
+        hm=measure(hraw,f)
+        host_report.append(hm)
+        print("HOST PCM",hm,flush=True)
+        (out/"host-report.json").write_text(json.dumps(host_report,indent=2))
+        if f and hm["amplitude"][str(f)]<100:raise RuntimeError("host audio source silent")
+        player.terminate()
+        player.wait(timeout=5)
+        player=sp.Popen(["paplay","--device=echo_in",str(wav)])
+        time.sleep(1)
         launch=shell("am","start","-W","-n",app+"/.MainActivity")
         print(launch,flush=True)
         if "Status: ok" not in launch:raise RuntimeError("launch not OK")
         time.sleep(2)
         run("pactl","list","short","source-outputs")
+        run("pactl","list","source-outputs")
+        run("pactl","list","short","sink-inputs")
+        print(shell("dumpsys","audio"),flush=True)
+        print(shell("dumpsys","media.audio_flinger"),flush=True)
         until=time.monotonic()+30
         while time.monotonic()<until:
             p=sp.run(["adb","shell","run-as",app,"cat","files/probe.done"],capture_output=True,text=True,timeout=10)
