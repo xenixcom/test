@@ -1,4 +1,4 @@
-name: Echo Linux virtual microphone POC V18 API35 ABAB multiplier repeatability
+name: Echo Linux virtual microphone POC V18.1 API35 ABAB multiplier repeatability
 on:
   push:
     branches: [experiment/echo-linux-audio-20261201]
@@ -89,7 +89,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: echo-linux-audio-v18
+          name: echo-linux-audio-v18-1
           path: |
             audio-evidence/
             v18-results/
