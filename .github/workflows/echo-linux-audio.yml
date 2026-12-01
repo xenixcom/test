@@ -1,4 +1,4 @@
-name: Echo Linux virtual microphone POC V5 API 33 direct monitor stereo 44100
+name: Echo Linux virtual microphone POC V6 format and HAL comparison
 on:
   push:
     branches: [experiment/echo-linux-audio-20261201]
@@ -11,6 +11,17 @@ concurrency:
   cancel-in-progress: false
 jobs:
   mic:
+    name: API ${{ matrix.api }} / ${{ matrix.rate }} Hz / ${{ matrix.channels }} ch
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - {api: 33, rate: 44100, channels: 1}
+          - {api: 33, rate: 48000, channels: 2}
+          - {api: 33, rate: 48000, channels: 1}
+          - {api: 33, rate: 44100, channels: 2}
+          - {api: 35, rate: 44100, channels: 2}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -25,7 +36,7 @@ jobs:
           sudo apt-get install -y pulseaudio pulseaudio-utils xvfb libpulse0
           pulseaudio --start --exit-idle-time=-1
           pactl info
-          pactl load-module module-null-sink sink_name=echo_in format=s16le rate=44100 channels=2
+          pactl load-module module-null-sink sink_name=echo_in format=s16le rate=${{ matrix.rate }} channels=${{ matrix.channels }}
           pactl load-module module-null-sink sink_name=echo_out format=s16le rate=44100 channels=2
           pactl set-default-source echo_in.monitor
           pactl set-default-sink echo_out
@@ -73,14 +84,14 @@ jobs:
       - name: Boot audio-enabled emulator and record
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 33
+          api-level: ${{ matrix.api }}
           arch: x86_64
           target: google_apis
           disable-animations: true
           emulator-options: -no-snapshot -gpu swiftshader_indirect -no-boot-anim -allow-host-audio
-          script: python3 audio-probe.py
+          script: bash audio-platform-probe.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: echo-linux-audio-evidence-v5
+          name: echo-linux-audio-v6-api${{ matrix.api }}-${{ matrix.rate }}-${{ matrix.channels }}
           path: audio-evidence/
