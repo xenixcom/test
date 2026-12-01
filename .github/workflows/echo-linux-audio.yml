@@ -1,4 +1,4 @@
-name: Echo Linux virtual microphone POC V16 API35 vendor overlay reboot
+name: Echo Linux virtual microphone POC V17 API35 serial HAL property sweep
 on:
   push:
     branches: [experiment/echo-linux-audio-20261201]
@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   mic:
-    name: API35 / ${{ matrix.label }} / multiplier ${{ matrix.multiplier }} / latency ${{ matrix.latency }}
+    name: API35 / five-case serial sweep
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -19,7 +19,7 @@ jobs:
         include:
           - {api: 35, rate: 44100, channels: 2, label: A, multiplier: 4, latency: 80, props: '-writable-system'}
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - name: Prepare isolated audio and KVM
@@ -85,9 +85,11 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-snapshot -gpu swiftshader_indirect -no-boot-anim -allow-host-audio ${{ matrix.props }}
-          script: bash audio-vendor-probe.sh
+          script: bash audio-vendor-sweep.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: echo-linux-audio-v16-${{ matrix.label }}
-          path: audio-evidence/
+          name: echo-linux-audio-v17
+          path: |
+            audio-evidence/
+            v17-results/
