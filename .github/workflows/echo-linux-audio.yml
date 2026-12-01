@@ -1,4 +1,4 @@
-name: Echo Linux virtual microphone POC V19 API34 API35 live PCM diagnostics
+name: Echo Linux virtual microphone POC V19.1 API34 API35 live PCM diagnostics
 on:
   push:
     branches: [experiment/echo-linux-audio-20261201]
@@ -23,6 +23,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - name: Validate diagnostic script syntax
+        run: python3 -m py_compile audio-live-probe.py && bash -n audio-live-wrapper.sh
       - name: Prepare isolated audio and KVM
         run: |
           set -euxo pipefail
@@ -90,6 +92,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: echo-linux-audio-v19-api${{ matrix.api }}
+          name: echo-linux-audio-v19-1-api${{ matrix.api }}
           path: |
             audio-evidence/
