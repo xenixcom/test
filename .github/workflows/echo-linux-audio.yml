@@ -1,4 +1,4 @@
-name: Echo Linux virtual microphone POC V14 API35 root property verification
+name: Echo Linux virtual microphone POC V15 API35 writable vendor property
 on:
   push:
     branches: [experiment/echo-linux-audio-20261201]
@@ -17,7 +17,7 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          - {api: 35, rate: 44100, channels: 2, label: A, multiplier: 4, latency: 80, props: '-prop ro.hardware.audio.tinyalsa.period_size_multiplier=4'}
+          - {api: 35, rate: 44100, channels: 2, label: A, multiplier: 4, latency: 80, props: '-writable-system'}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -85,9 +85,9 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-snapshot -gpu swiftshader_indirect -no-boot-anim -allow-host-audio ${{ matrix.props }}
-          script: bash audio-property-probe.sh ${{ matrix.multiplier }} ${{ matrix.latency }}
+          script: bash audio-vendor-probe.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: echo-linux-audio-v14-${{ matrix.label }}
+          name: echo-linux-audio-v15-${{ matrix.label }}
           path: audio-evidence/
