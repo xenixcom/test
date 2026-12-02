@@ -1,0 +1,69 @@
+name: Echo multi-message synthetic transport
+on:
+  push:
+    branches: [experiment/echo-crypto-multi-20261203]
+    paths: ['.github/workflows/echo-crypto-multi.yml']
+permissions:
+  contents: write
+concurrency:
+  group: echo-crypto-multi
+  cancel-in-progress: false
+jobs:
+  transport:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install cryptography==45.0.7
+      - name: Bounded synthetic endpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -u - <<'PY'
+          import os,json,time,base64,subprocess
+          from cryptography.hazmat.primitives import hashes,serialization
+          from cryptography.hazmat.primitives.asymmetric import rsa,padding
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          repo=os.environ['GITHUB_REPOSITORY']
+          branch=os.environ['GITHUB_REF_NAME']
+          session=os.environ['GITHUB_RUN_ID']+'-'+os.environ['GITHUB_RUN_ATTEMPT']
+          root='transport-multi/'+session
+          def canon(x): return json.dumps(x,sort_keys=True,separators=(',',':')).encode()
+          def enc(x): return base64.b64encode(x).decode()
+          def dec(x): return base64.b64decode(x,validate=True)
+          def oaep(): return padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None)
+          def pss(): return padding.PSS(mgf=padding.MGF1(hashes.SHA256()),salt_length=32)
+          def api(args): return subprocess.run(['gh','api']+args,capture_output=True,text=True,timeout=30)
+          def put(name,obj):
+              p=api(['--method','PUT',f'repos/{repo}/contents/{root}/{name}','-f','branch='+branch,'-f','message=Synthetic transport message','-f','content='+enc(canon(obj))])
+              if p.returncode: raise RuntimeError('publish failed')
+          deadline=time.monotonic()+420
+          def get(name):
+              while time.monotonic()<deadline:
+                  p=api([f'repos/{repo}/contents/{root}/{name}?ref={branch}','--jq','.content'])
+                  if p.returncode==0: return json.loads(base64.b64decode(p.stdout))
+                  if 'HTTP 404' not in p.stderr: raise RuntimeError('read failed')
+                  time.sleep(5)
+              raise TimeoutError('session deadline')
+          key=rsa.generate_private_key(public_exponent=65537,key_size=3072)
+          put('ready.json',dict(session=session,public_key=key.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo).decode()))
+          print('READY',flush=True)
+          peer=serialization.load_pem_public_key(get('peer.json')['public_key'].encode())
+          for i,kind in enumerate(['source','command','command']):
+              m=get(f'request-{i}.json')
+              sig=dec(m.pop('signature'))
+              peer.verify(sig,canon(m),pss(),hashes.SHA256())
+              h=dict(protocol='multi-v1',session=session,sender='chat',receiver='runner',seq=i,kind=kind)
+              if m['header']!=h: raise ValueError('header mismatch')
+              raw=AESGCM(key.decrypt(dec(m['wrapped']),oaep())).decrypt(dec(m['nonce']),dec(m['ciphertext']),canon(h))
+              if len(raw)!=4096: raise ValueError('synthetic size')
+              h=dict(protocol='multi-v1',session=session,sender='runner',receiver='chat',seq=i,kind=['receipt','result','artifact'][i])
+              k,n=os.urandom(32),os.urandom(12)
+              out=dict(header=h,nonce=enc(n),wrapped=enc(peer.encrypt(k,oaep())),ciphertext=enc(AESGCM(k).encrypt(n,raw,canon(h))))
+              out['signature']=enc(key.sign(canon(out),pss(),hashes.SHA256()))
+              put(f'response-{i}.json',out)
+              print('ROUND',i,'PASS',flush=True)
+          print('REMOTE ENDPOINT PASS',flush=True)
+          PY
