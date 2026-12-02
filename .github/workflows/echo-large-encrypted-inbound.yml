@@ -1,0 +1,80 @@
+name: Echo synthetic encrypted file inbound
+on:
+  push:
+    branches: [experiment/echo-crypto-multi-20261203]
+    paths: ['.github/workflows/echo-large-encrypted-inbound.yml']
+permissions:
+  contents: write
+concurrency:
+  group: echo-crypto-multi
+  cancel-in-progress: false
+jobs:
+  inbound:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install cryptography==45.0.7
+      - name: Receive bounded synthetic encrypted fixture
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONPATH: transport-multi/client
+        run: |
+          python -u - <<'PY'
+          import os, json, time, base64, hashlib, subprocess, re, tempfile
+          from pathlib import Path
+          from cryptography.hazmat.primitives import serialization
+          from echo_multi_client import keygen, canon, header, seal
+          from echo_file_transport import decrypt
+          repo=os.environ['GITHUB_REPOSITORY']; branch=os.environ['GITHUB_REF_NAME']
+          sid=os.environ['GITHUB_RUN_ID']+'-'+os.environ['GITHUB_RUN_ATTEMPT']
+          root='transport-inbound/'+sid
+          deadline=time.monotonic()+420
+          def api(args):
+              return subprocess.run(['gh','api']+args,capture_output=True,text=True,timeout=25)
+          def put(name,obj):
+              p=api(['--method','PUT',f'repos/{repo}/contents/{root}/{name}','-f','branch='+branch,'-f','message=Synthetic inbound evidence','-f','content='+base64.b64encode(canon(obj)).decode()])
+              if p.returncode: raise RuntimeError('publish failed')
+          def get(name):
+              while time.monotonic()<deadline:
+                  p=api([f'repos/{repo}/contents/{root}/{name}?ref={branch}','--jq','.content'])
+                  if p.returncode==0: return json.loads(base64.b64decode(p.stdout))
+                  if 'HTTP 404' not in p.stderr: raise RuntimeError('fetch failed')
+                  time.sleep(3)
+              raise TimeoutError('session deadline')
+          def pub(k):
+              return k.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo).decode()
+          key=keygen()
+          put('ready.json',{'session':sid,'public_key':pub(key)})
+          print('INBOUND_READY',sid,flush=True)
+          manifest=get('upload.json')
+          if set(manifest)!={'session','public_key','parts','encrypted_sha256','encrypted_bytes'} or manifest['session']!=sid: raise ValueError('manifest identity')
+          peer=serialization.load_pem_public_key(manifest['public_key'].encode())
+          if peer.key_size!=3072: raise ValueError('peer key size')
+          parts=manifest['parts']; size=manifest['encrypted_bytes']
+          if type(size) is not int or not 1464939<=size<=1470000 or len(parts)!=6: raise ValueError('fixture size')
+          with tempfile.TemporaryDirectory() as tmp:
+              enc=Path(tmp)/'fixture.enc'; plain=Path(tmp)/'fixture.bin'
+              with enc.open('xb') as f:
+                  for i,part in enumerate(parts):
+                      if set(part)!={'sha','bytes'} or not re.fullmatch('[0-9a-f]{40}',part['sha']): raise ValueError('invalid part')
+                      expected=min(262144,size-i*262144)
+                      if part['bytes']!=expected or expected<=0: raise ValueError('part size')
+                      p=api([f'repos/{repo}/git/blobs/'+part['sha']])
+                      if p.returncode: raise RuntimeError('blob fetch failed')
+                      b=base64.b64decode(''.join(json.loads(p.stdout)['content'].split()),validate=True)
+                      if len(b)!=expected or hashlib.sha1(b'blob '+str(len(b)).encode()+bytes([0])+b).hexdigest()!=part['sha']: raise ValueError('part integrity')
+                      f.write(b)
+              raw=enc.read_bytes()
+              if len(raw)!=size or hashlib.sha256(raw).hexdigest()!=manifest['encrypted_sha256']: raise ValueError('container integrity')
+              meta=decrypt(enc,plain,key,peer,header(sid,'chat','runner',0,'file'))
+              if meta['size']!=1464939 or meta['name']!='fixture.bin': raise ValueError('unexpected synthetic fixture')
+              receipt={'session':sid,'encrypted_sha256':manifest['encrypted_sha256'],'plaintext_sha256':meta['sha256'],'bytes':meta['size'],'chunks':meta['chunks'],'parts':len(parts)}
+              put('receipt.json',seal(key,peer,header(sid,'runner','chat',0,'receipt'),canon(receipt)))
+              print('INBOUND_PASS bytes',meta['size'],'parts',len(parts),'chunks',meta['chunks'],flush=True)
+          PY
