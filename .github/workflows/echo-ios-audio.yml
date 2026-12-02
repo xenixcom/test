@@ -1,4 +1,4 @@
-name: Echo iOS audio POC02 host loopback content verification
+name: Echo iOS audio POC03 BlackHole host loopback
 on:
   push:
     branches: [experiment/echo-ios-audio-20261202]
@@ -11,7 +11,7 @@ concurrency:
 jobs:
   loopback:
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Validate probe syntax
@@ -23,10 +23,30 @@ jobs:
           uname -m
           xcodebuild -version
           system_profiler SPAudioDataType -json > ios-audio-evidence/host-audio.json
-      - name: Verify host Null Audio Device loopback
+      - name: Install and discover BlackHole
+        run: |
+          set -euo pipefail
+          brew install --cask blackhole-2ch
+          brew list --cask --versions blackhole-2ch
+          test -d /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver
+          /usr/bin/codesign --verify --strict /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver
+          sudo killall coreaudiod
+          for i in $(seq 1 12); do
+            system_profiler SPAudioDataType -json > ios-audio-evidence/blackhole-audio.json
+            if python3 -c 'import json; d=json.load(open("ios-audio-evidence/blackhole-audio.json")); print(d); assert "BlackHole 2ch" in str(d)' ; then
+              echo BLACKHOLE_DISCOVERED
+              exit 0
+            fi
+            sleep 5
+          done
+          echo BLACKHOLE_NOT_DISCOVERED
+          exit 1
+      - name: Verify host BlackHole loopback
+        env:
+          ECHO_LOOPBACK_DEVICE: BlackHole 2ch
         run: bash echo-ios-loopback.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: echo-ios-audio-poc02-host-loopback
+          name: echo-ios-audio-poc03-blackhole
           path: ios-audio-evidence/

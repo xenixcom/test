@@ -37,7 +37,8 @@ let input=kAudioHardwarePropertyDefaultInputDevice, output=kAudioHardwarePropert
 let ids=try devices()
 for id in ids { print("DEVICE id=\(id) name=\(string(id,kAudioObjectPropertyName)) uid=\(string(id,kAudioDevicePropertyDeviceUID)) manufacturer=\(string(id,kAudioObjectPropertyManufacturer))") }
 let oldIn=try get(input), oldOut=try get(output)
-guard let null=ids.first(where:{string($0,kAudioObjectPropertyName)=="Null Audio Device"}) else { fatalError("Null Audio Device missing") }
+let targetName=ProcessInfo.processInfo.environment["ECHO_LOOPBACK_DEVICE"] ?? "Null Audio Device"
+guard let null=ids.first(where:{string($0,kAudioObjectPropertyName)==targetName}) else { fatalError("requested loopback device missing: \(targetName)") }
 func experiment() throws {
     defer {
         do {try set(input,oldIn)} catch {print("RESTORE_INPUT_ERROR \(error)")}
