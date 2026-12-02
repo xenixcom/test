@@ -1,0 +1,30 @@
+name: Echo synthetic interactive transport
+on:
+  push:
+    branches: [experiment/echo-crypto-multi-20261203]
+    paths: ['.github/workflows/echo-crypto-interactive.yml']
+permissions:
+  contents: write
+concurrency:
+  group: echo-crypto-multi
+  cancel-in-progress: false
+jobs:
+  interactive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install cryptography==45.0.7
+      - name: Delivery regression
+        working-directory: transport-multi/client
+        run: python -m unittest -v test_echo_delivery_protocol
+      - name: Interactive synthetic session
+        working-directory: transport-multi/client
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -u echo_interactive_worker.py
