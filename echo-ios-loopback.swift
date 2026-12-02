@@ -40,8 +40,9 @@ let oldIn=try get(input), oldOut=try get(output)
 guard let null=ids.first(where:{string($0,kAudioObjectPropertyName)=="Null Audio Device"}) else { fatalError("Null Audio Device missing") }
 func experiment() throws {
     defer {
-        do {try set(input,oldIn);try set(output,oldOut);print("ROUTE_RESTORED")}
-        catch {print("RESTORE_ERROR \(error)")}
+        do {try set(input,oldIn)} catch {print("RESTORE_INPUT_ERROR \(error)")}
+        do {try set(output,oldOut)} catch {print("RESTORE_OUTPUT_ERROR \(error)")}
+        print("ROUTE_RESTORE_ATTEMPTED")
     }
     try set(input,null);try set(output,null)
     print("ROUTE input=\(try get(input)) output=\(try get(output))")
@@ -52,23 +53,28 @@ func experiment() throws {
     guard fmt.sampleRate>0 && fmt.channelCount>0 else { throw NSError(domain:"invalid input format",code:2) }
     let path=URL(fileURLWithPath:"ios-audio-evidence/null-input.caf")
     let file=try AVAudioFile(forWriting:path,settings:fmt.settings,commonFormat:fmt.commonFormat,interleaved:fmt.isInterleaved)
+    let lock=NSLock()
     var writeError:Error?=nil
     node.installTap(onBus:0,bufferSize:1024,format:fmt){ buffer,_ in
+        lock.lock(); defer {lock.unlock()}
         do {try file.write(from:buffer)} catch {writeError=error}
     }
-    defer { engine.stop();node.removeTap(onBus:0) }
+    var tapInstalled=true
+    defer { engine.stop();if tapInstalled {node.removeTap(onBus:0)} }
     try engine.start()
+    Thread.sleep(forTimeInterval:0.5)
     let p=Process()
     p.executableURL=URL(fileURLWithPath:"/usr/bin/afplay")
     p.arguments=["ios-audio-evidence/reference.wav"]
     try p.run()
     p.waitUntilExit()
     Thread.sleep(forTimeInterval:0.5)
-    engine.stop()
-    if let e=writeError {throw e}
+    engine.stop();node.removeTap(onBus:0);tapInstalled=false
+    lock.lock();let error=writeError;let frames=file.length;lock.unlock()
+    if let e=error {throw e}
     guard p.terminationStatus==0 else {throw NSError(domain:"afplay",code:Int(p.terminationStatus))}
-    print("CAPTURE_FRAMES \(file.length)")
-    guard file.length>0 else {throw NSError(domain:"empty capture",code:3)}
+    print("CAPTURE_FRAMES \(frames)")
+    guard frames>0 else {throw NSError(domain:"empty capture",code:3)}
 }
 try experiment()
 guard try get(input)==oldIn, try get(output)==oldOut else {fatalError("route restoration failed")}

@@ -1,4 +1,4 @@
-name: Echo iOS audio POC01 host and Simulator inventory
+name: Echo iOS audio POC02 host loopback content verification
 on:
   push:
     branches: [experiment/echo-ios-audio-20261202]
@@ -9,15 +9,24 @@ concurrency:
   group: echo-ios-audio
   cancel-in-progress: false
 jobs:
-  inventory:
+  loopback:
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Inventory host and boot iOS Simulator
-        run: bash -n echo-ios-audio-inventory.sh && bash echo-ios-audio-inventory.sh
+      - name: Validate probe syntax
+        run: python3 -m py_compile echo-ios-loopback-probe.py && bash -n echo-ios-loopback.sh
+      - name: Host audio inventory
+        run: |
+          mkdir -p ios-audio-evidence
+          sw_vers
+          uname -m
+          xcodebuild -version
+          system_profiler SPAudioDataType -json > ios-audio-evidence/host-audio.json
+      - name: Verify host Null Audio Device loopback
+        run: bash echo-ios-loopback.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: echo-ios-audio-poc01
+          name: echo-ios-audio-poc02-host-loopback
           path: ios-audio-evidence/
