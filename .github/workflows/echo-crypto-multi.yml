@@ -23,6 +23,7 @@ jobs:
         run: |
           python -u - <<'PY'
           import os,json,time,base64,subprocess
+          from pathlib import Path
           from cryptography.hazmat.primitives import hashes,serialization
           from cryptography.hazmat.primitives.asymmetric import rsa,padding
           from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -51,6 +52,7 @@ jobs:
           put('ready.json',dict(session=session,public_key=key.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo).decode()))
           print('READY',flush=True)
           peer=serialization.load_pem_public_key(get('peer.json')['public_key'].encode())
+          output=Path('encrypted-responses'); output.mkdir()
           for i,kind in enumerate(['source','command','command']):
               m=get(f'request-{i}.json')
               sig=dec(m.pop('signature'))
@@ -64,6 +66,13 @@ jobs:
               out=dict(header=h,nonce=enc(n),wrapped=enc(peer.encrypt(k,oaep())),ciphertext=enc(AESGCM(k).encrypt(n,raw,canon(h))))
               out['signature']=enc(key.sign(canon(out),pss(),hashes.SHA256()))
               put(f'response-{i}.json',out)
+              (output/f'response-{i}.json').write_bytes(canon(out))
               print('ROUND',i,'PASS',flush=True)
           print('REMOTE ENDPOINT PASS',flush=True)
           PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: echo-multi-encrypted-responses
+          path: encrypted-responses/
+          retention-days: 1
+          if-no-files-found: error
