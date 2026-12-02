@@ -1,4 +1,4 @@
-name: Echo Linux virtual microphone POC V22R.3 API33 continuity and warm drain comparison
+name: Echo Linux virtual microphone POC V23 API33 external stop long recording
 on:
   push:
     branches: [experiment/echo-linux-audio-20261201]
@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   mic:
-    name: API${{ matrix.api }} / 250ms vs 500ms continuity
+    name: API${{ matrix.api }} / 60s / 300s / re-record
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -23,7 +23,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Validate diagnostic script syntax
-        run: python3 -m py_compile audio-probe.py audio-continuity-probe.py && bash -n audio-continuity-wrapper.sh build-native-audio-fixture.sh && python3 audio-continuity-probe.py --self-test
+        run: python3 -m py_compile audio-probe.py audio-long-probe.py && bash -n audio-long-wrapper.sh && bash -n build-native-audio-fixture.sh && python3 audio-long-probe.py --self-test
+      - name: Install analysis dependency
+        run: python3 -m venv /tmp/echo-v23-venv && /tmp/echo-v23-venv/bin/pip install numpy && echo /tmp/echo-v23-venv/bin >> "$GITHUB_PATH"
       - name: Prepare isolated audio and KVM
         run: |
           set -euxo pipefail
@@ -77,7 +79,7 @@ jobs:
           "$manager" --sdk_root="$sdk" --install 'platforms;android-33' 'build-tools;35.0.0'
           test -f "$sdk/platforms/android-33/android.jar"
           test -x "$sdk/build-tools/35.0.0/aapt2"
-          ECHO_LIFECYCLE_SOURCE=EchoContinuityActivity.java bash build-native-audio-fixture.sh
+          ECHO_LIFECYCLE_SOURCE=EchoLongActivity.java bash build-native-audio-fixture.sh
       - name: Boot audio-enabled emulator and record
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -86,10 +88,10 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-snapshot -gpu swiftshader_indirect -no-boot-anim -allow-host-audio
-          script: bash audio-continuity-wrapper.sh
+          script: bash audio-long-wrapper.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: echo-linux-audio-v22r3-api${{ matrix.api }}
+          name: echo-linux-audio-v23-api${{ matrix.api }}
           path: |
             audio-evidence/
