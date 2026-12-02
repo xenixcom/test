@@ -1,0 +1,254 @@
+name: Echo2 public ZIP import regression
+on:
+  push:
+    branches: [experiment/echo2-dynamic-20261202]
+    paths: ['.github/workflows/echo2-dynamic.yml']
+concurrency:
+  group: echo2-dynamic-20261202
+  cancel-in-progress: false
+permissions:
+  contents: write
+  actions: read
+jobs:
+  agent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Publish run identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          data=$(printf '{"run":"%s","status":"started"}' "$GITHUB_RUN_ID" | base64 -w0)
+          gh api --method PUT repos/xenixcom/test/contents/echo2-dynamic-started-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json -f branch=experiment/echo2-dynamic-20261202 -f message='V8 run identity' -f content="$data"
+      - name: Reassemble fixed public Echo2 ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY'
+          import base64, hashlib, io, json, stat, subprocess, zipfile
+          from pathlib import Path, PurePosixPath
+          parts = [
+              ("941e2f6cb94b1d0f8c5e79a920467e22e69cb577",262144),
+              ("40b6693c213bef1a511f3d3063d8388d62774826",262144),
+              ("1c22401ec46a96638e8a1deb9b6635df3c86c378",262144),
+              ("8d94ad2cdc4ae1161dab703383a04ba2e437f9ef",262144),
+              ("56e44fcc8d5a1bdddbe3cf9d73d03963c3055b3f",262144),
+              ("6413a45d46b3267a85dd89881d4d32c20ca3afd7",154219)]
+          chunks = []
+          for sha, size in parts:
+              obj = json.loads(subprocess.check_output(["gh","api","repos/xenixcom/test/git/blobs/"+sha],timeout=30))
+              b = base64.b64decode("".join(obj["content"].split()),validate=True)
+              assert len(b)==size and hashlib.sha1(b"blob "+str(size).encode()+bytes([0])+b).hexdigest()==sha
+              chunks.append(b)
+          raw = b"".join(chunks)
+          assert len(raw)==1464939 and hashlib.sha256(raw).hexdigest()=="ba0669a56bab2030d433e58560f684f2dff55eecc4e4ae73ff04b1c0d590085d"
+          with zipfile.ZipFile(io.BytesIO(raw)) as z:
+              names = z.namelist()
+              assert len(names)==len(set(names))==113
+              assert sum(i.file_size for i in z.infolist())==5850199 and z.testzip() is None
+              for i in z.infolist():
+                  p=PurePosixPath(i.filename)
+                  assert p.parts[0]=="Echo2" and not p.is_absolute() and ".." not in p.parts and not stat.S_ISLNK(i.external_attr>>16) and not i.is_dir()
+              z.extractall("starter")
+              assert all((Path("starter")/n).read_bytes()==z.read(n) for n in names)
+          print("ZIP_IMPORT_PASS: 6 blobs, 113 files, exact bytes",flush=True)
+          PY
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          cd "$(dirname "$(find starter -name capacitor.config.ts -print -quit)")"
+          npm ci
+          test -d android
+          java -version
+          echo "$JAVA_HOME"
+          (cd android && bash gradlew --version)
+          cd "$GITHUB_WORKSPACE"
+          python -m pip install websocket-client
+          cat > agent.py <<'PY'
+          import os,json,time,base64,subprocess,hashlib,urllib.request
+          import websocket
+          from pathlib import Path
+          run=os.environ['GITHUB_RUN_ID']
+          attempt_id=os.environ['GITHUB_RUN_ATTEMPT']
+          prefix=f'echo2-dynamic/{run}/{attempt_id}'
+          branch='experiment/echo2-dynamic-20261202'
+          root='repos/xenixcom/test/contents/'
+          def publish(path,obj):
+              data=base64.b64encode(json.dumps(obj).encode()).decode()
+              for attempt in range(3):
+                  p=subprocess.run(['gh','api','--method','PUT',root+path,'-f','branch='+branch,'-f','message=Agent experiment evidence','-f','content='+data],capture_output=True,text=True,timeout=30)
+                  if p.returncode==0: return
+                  if 'HTTP 409' not in p.stderr: break
+                  time.sleep(2**attempt)
+              raise RuntimeError(p.stderr)
+          def adb(*args):
+              p=subprocess.run(['adb',*args],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=60)
+              if p.returncode: raise RuntimeError(p.stdout)
+              return p.stdout.strip()
+          def identity():
+              return {'run':run,'boot_id':adb('shell','cat','/proc/sys/kernel/random/boot_id'),'uptime':adb('shell','cat','/proc/uptime')}
+          import shutil,zipfile
+          project=next(Path('starter').rglob('capacitor.config.ts')).parent.resolve()
+          evidence=Path('agent-evidence').resolve()
+          evidence.mkdir(exist_ok=True)
+          def source(cmd):
+              p=(project/cmd['path']).resolve()
+              if not p.is_relative_to(project/'src') or p.suffix not in ('.vue','.ts','.js','.css','.html','.json'): raise ValueError('source path not allowed')
+              return p
+          def digest(data): return hashlib.sha256(data).hexdigest()
+          def execute(cmd):
+              op=cmd['op']
+              result=identity()
+              result['op']=op
+              try:
+                  if op=='status':
+                      p=subprocess.run(['adb','shell','pidof','io.ionic.echo2'],capture_output=True,text=True,timeout=10)
+                      result['pid']=p.stdout.strip()
+                  elif op=='read':
+                      data=source(cmd).read_bytes()
+                      if len(data)>48000: raise ValueError('file too large')
+                      result.update(content=data.decode(),sha256=digest(data))
+                  elif op=='patch':
+                      p=source(cmd)
+                      data=p.read_bytes()
+                      if digest(data)!=cmd['sha256']: raise ValueError('source hash mismatch')
+                      old=cmd['old']; new=cmd['new']
+                      if not old or data.decode().count(old)!=1: raise ValueError('patch anchor must occur once')
+                      updated=data.decode().replace(old,new,1).encode()
+                      if len(updated)>48000: raise ValueError('file too large')
+                      p.write_bytes(updated)
+                      result.update(before=digest(data),after=digest(updated))
+                  elif op=='launch': result['output']=adb('shell','am','start','-W','-n','io.ionic.echo2/.MainActivity')
+                  elif op=='screenshot':
+                      data=subprocess.check_output(['adb','exec-out','screencap','-p'],timeout=30)
+                      p=evidence/('screen-'+str(time.time_ns())+'.png')
+                      p.write_bytes(data)
+                      result.update(file=p.name,sha256=digest(data),bytes=len(data))
+                  elif op=='logcat':
+                      result['output']=adb('logcat','-d','-t','300')[-24000:]
+                  elif op=='deploy':
+                      apk=project/'android/app/build/outputs/apk/debug/app-debug.apk'
+                      result['sha256']=hashlib.sha256(apk.read_bytes()).hexdigest()
+                      adb('shell','am','force-stop','io.ionic.echo2')
+                      result['install']=adb('install','-r',str(apk))
+                      adb('shell','pm','grant','io.ionic.echo2','android.permission.POST_NOTIFICATIONS')
+                      result['launch']=adb('shell','am','start','-W','-n','io.ionic.echo2/.MainActivity')
+                  elif op=='http':
+                      time.sleep(3)
+                      pid=adb('shell','pidof','io.ionic.echo2')
+                      adb('forward','tcp:9222','localabstract:webview_devtools_remote_'+pid)
+                      adb('forward','tcp:18080','tcp:8080')
+                      targets=json.load(urllib.request.urlopen('http://127.0.0.1:9222/json/list',timeout=5))
+                      ws=websocket.create_connection(targets[0]['webSocketDebuggerUrl'],timeout=10,suppress_origin=True)
+                      def evaluate(expr):
+                          ws.send(json.dumps({'id':1,'method':'Runtime.evaluate','params':{'expression':expr,'returnByValue':True}}))
+                          while True:
+                              msg=json.loads(ws.recv())
+                              if msg.get('id')==1: return msg['result']['result'].get('value')
+                      result['revision']=evaluate("document.querySelector('#v5-revision')?.textContent || ''")
+                      if 'revision' in cmd: assert result['revision']==cmd['revision'], 'revision missing'
+                      assert evaluate("(()=>{const b=[...document.querySelectorAll('ion-button')].find(b=>b.textContent.trim()==='Start');if(!b||b.disabled)return false;b.click();return true})()")
+                      try:
+                          for attempt in range(10):
+                              try:
+                                  response=json.load(urllib.request.urlopen('http://127.0.0.1:18080/v5',timeout=2));break
+                              except OSError: time.sleep(1)
+                          else: raise RuntimeError('HTTP unavailable')
+                          assert response['method']=='GET' and response['path']=='/v5'
+                          result['http']=response
+                      finally:
+                          evaluate("[...document.querySelectorAll('ion-button')].find(b=>b.textContent.trim()==='Stop')?.click()")
+                          ws.close()
+                  elif op=='build':
+                      result['stages']=[]
+                      for name,args,cwd in [('ionic',['npm','run','build'],project),('capacitor',['npx','cap','sync','android'],project),('gradle',['bash','gradlew','assembleDebug'],project/'android')]:
+                          t=time.monotonic()
+                          p=subprocess.run(args,cwd=cwd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=420)
+                          result['stages'].append({'name':name,'seconds':round(time.monotonic()-t,2),'exit_code':p.returncode,'log_tail':p.stdout[-16000:]})
+                          print(p.stdout,flush=True)
+                          if p.returncode: raise RuntimeError(name+' failed')
+                  elif op=='export':
+                      archive=evidence/'Echo2.zip'
+                      with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED) as z:
+                          for p in project.rglob('*'):
+                              rel=p.relative_to(project)
+                              if any(x in ('node_modules','.git','.gradle','build','.idea') for x in rel.parts): continue
+                              if p.is_file() and not p.is_symlink() and p.suffix not in ('.jks','.keystore'): z.write(p,Path('Echo2')/rel)
+                      apk=project/'android/app/build/outputs/apk/debug/app-debug.apk'
+                      shutil.copy2(apk,evidence/'Echo2-debug.apk')
+                      result['files']={p.name:digest(p.read_bytes()) for p in (archive,evidence/'Echo2-debug.apk')}
+                  elif op=='shutdown': pass
+                  else: raise ValueError('unsupported command')
+                  result['ok']=True
+              except Exception as e: result.update(ok=False,error=str(e))
+              return result
+          publish(prefix+'/ready.json',identity())
+          session=time.monotonic()+1200
+          idle=time.monotonic()+600
+          reason='batch_limit'
+          for n in range(1,5):
+              if n==1:
+                  cmd={'batch':[{'op':'status'},{'op':'build'},{'op':'deploy'},{'op':'read','path':'src/views/HomePage.vue'}]}
+              else:
+                  cmd=None
+                  while time.monotonic()<min(session,idle):
+                      p=subprocess.run(['gh','api',root+prefix+f'/command-{n}.json?ref='+branch,'--jq','.content'],capture_output=True,text=True,timeout=20)
+                      if p.returncode==0:
+                          cmd=json.loads(base64.b64decode(p.stdout))
+                          break
+                      if 'HTTP 404' not in p.stderr: raise RuntimeError('command fetch failed')
+                      time.sleep(5)
+                  if cmd is None:
+                      reason='idle_or_session_timeout'
+                      break
+                  if cmd.get('run')!=run or cmd.get('attempt')!=attempt_id or cmd.get('sequence')!=n: raise ValueError('command identity mismatch')
+              commands=cmd.get('batch',[cmd])
+              if not isinstance(commands,list) or not 1<=len(commands)<=8: raise ValueError('invalid batch')
+              results=[]
+              for item in commands:
+                  if time.monotonic()>=session: break
+                  result=execute(item)
+                  results.append(result)
+                  if item['op']=='shutdown' or not result['ok']: break
+              report={'results':results,'ok':len(results)==len(commands) and all(x['ok'] for x in results)}
+              (evidence/f'result-{n}.json').write_text(json.dumps(report))
+              publish(prefix+f'/result-{n}.json',report)
+              if not report['ok']:
+                  reason='batch_failed'
+                  break
+              if results and results[-1]['op']=='shutdown' and report['ok']:
+                  reason='shutdown'
+                  break
+              idle=time.monotonic()+600
+          summary={'run':run,'reason':reason,'ok':reason=='shutdown'}
+          (evidence/'session-end.json').write_text(json.dumps(summary))
+          publish(prefix+'/session-end.json',summary)
+          print('SESSION END',json.dumps(summary),flush=True)
+          if reason!='shutdown': raise SystemExit(1)
+          PY
+      - uses: reactivecircus/android-emulator-runner@v2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: python agent.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Echo2-dynamic-public-regression
+          path: agent-evidence/
+          retention-days: 7
