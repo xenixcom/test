@@ -1,4 +1,4 @@
-name: Echo Linux virtual microphone POC V22 API33 startup drain comparison
+name: Echo Linux virtual microphone POC V22R API33 independent native fixture regression
 on:
   push:
     branches: [experiment/echo-linux-audio-20261201]
@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   mic:
-    name: API${{ matrix.api }} / baseline + startup drain
+    name: API${{ matrix.api }} / native fixture regression
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Validate diagnostic script syntax
-        run: python3 -m py_compile audio-probe.py audio-warmup-probe.py && bash -n audio-warmup-wrapper.sh
+        run: python3 -m py_compile audio-probe.py audio-warmup-probe.py && bash -n audio-warmup-wrapper.sh build-native-audio-fixture.sh
       - name: Prepare isolated audio and KVM
         run: |
           set -euxo pipefail
@@ -47,46 +47,15 @@ jobs:
           echo QEMU_PA_SINK=echo_out >> "$GITHUB_ENV"
           echo PULSE_SOURCE=echo_in.monitor >> "$GITHUB_ENV"
           echo PULSE_SINK=echo_out >> "$GITHUB_ENV"
-      - uses: actions/download-artifact@v4
-        with:
-          name: Echo-agent-v8
-          run-id: 46168726655
-          github-token: ${{ github.token }}
-          path: evidence
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
-      - name: Build dedicated microphone probe
+      - name: Build independent public synthetic audio fixture
         run: |
           set -euxo pipefail
-          unzip -q evidence/Echo.zip -d source
-          main=$(find source/Echo/android/app/src/main -name MainActivity.java -print -quit)
-          test -n "$main"
-          grep -q 'package io.ionic.echo;' "$main"
-          cp EchoMicActivity.java "$main"
-          python3 - <<'PY'
-          from pathlib import Path
-          p=Path('source/Echo/android/app/src/main/AndroidManifest.xml')
-          s=p.read_text()
-          if 'android.permission.RECORD_AUDIO' not in s:
-              s=s.replace('</manifest>', '<uses-permission android:name="android.permission.RECORD_AUDIO" /></manifest>')
-              p.write_text(s)
-          PY
-          cd source/Echo
-          npm ci
-          npm run build
-          npx cap sync android
-          cd android
-          bash gradlew assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk /tmp/echo-v22-baseline.apk
-          cd "$GITHUB_WORKSPACE"
-          cp EchoWarmupActivity.java "$main"
-          cd source/Echo/android
-          bash gradlew assembleDebug
-          mv app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/app-lifecycle.apk
-          cp /tmp/echo-v22-baseline.apk app/build/outputs/apk/debug/app-debug.apk
-          sha256sum app/build/outputs/apk/debug/app-{debug,lifecycle}.apk
+          sdkmanager --install 'platforms;android-33' 'build-tools;35.0.0'
+          bash build-native-audio-fixture.sh
       - name: Boot audio-enabled emulator and record
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -99,6 +68,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: echo-linux-audio-v22-api${{ matrix.api }}
+          name: echo-linux-audio-v22r-api${{ matrix.api }}
           path: |
             audio-evidence/
