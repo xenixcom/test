@@ -1,0 +1,63 @@
+name: Echo public synthetic large encrypted artifact
+on:
+  push:
+    branches: [experiment/echo-crypto-multi-20261203]
+    paths: ['.github/workflows/echo-large-encrypted-artifact.yml']
+permissions:
+  contents: read
+concurrency:
+  group: echo-large-encrypted-artifact
+  cancel-in-progress: false
+jobs:
+  artifact:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            transport-multi/client/echo_multi_client.py
+            transport-multi/client/echo_file_transport.py
+            transport-multi/client/test_echo_file_transport.py
+            transport-multi/large-artifact/peer.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install cryptography==45.0.7
+      - name: Regression and synthetic artifact
+        run: |
+          export PYTHONPATH="$GITHUB_WORKSPACE/transport-multi/client"
+          python -m unittest -q test_echo_file_transport
+          python - <<'PY'
+          import json,hashlib,os,tempfile
+          from pathlib import Path
+          from cryptography.hazmat.primitives import serialization
+          from echo_multi_client import keygen,header,canon
+          from echo_file_transport import encrypt
+          peer=json.loads(Path('transport-multi/large-artifact/peer.json').read_bytes())
+          assert peer['experiment']=='echo-public-artifact-20261203'
+          public=serialization.load_pem_public_key(peer['public_key'].encode())
+          assert public.key_size==3072
+          key=keygen()
+          sid=os.environ['GITHUB_RUN_ID']+'-'+os.environ['GITHUB_RUN_ATTEMPT']
+          out=Path('encrypted-artifact');out.mkdir()
+          pem=key.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo).decode()
+          (out/'ready.json').write_bytes(canon({'session':sid,'public_key':pem}))
+          with tempfile.TemporaryDirectory() as tmp:
+              for i,(name,n) in enumerate([('fixture.zip',1464939),('fixture.apk',5238711)]):
+                  p=Path(tmp)/name
+                  p.write_bytes(hashlib.shake_256(('echo-public-artifact-20261203:'+name).encode()).digest(n))
+                  target=out/(name+'.enc')
+                  meta=encrypt(p,target,key,public,header(sid,'runner','chat',i,'file'))
+                  print('ENCRYPTED',i,'bytes',target.stat().st_size,'chunks',meta['chunks'],flush=True)
+          print('SYNTHETIC_ARTIFACT_READY',sid,flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: echo-large-synthetic-encrypted
+          path: encrypted-artifact/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
