@@ -1,0 +1,106 @@
+name: Integrated synthetic encrypted ZIP transport
+on:
+  push:
+    branches: [experiment/echo-crypto-roundtrip-20261202]
+    paths: ['.github/workflows/echo-crypto-roundtrip.yml']
+permissions:
+  contents: write
+concurrency:
+  group: echo-crypto-roundtrip
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install cryptography==45.0.7
+      - name: Synthetic encrypted ZIP round trip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python -u - <<'PY'
+          import os,json,time,base64,hashlib,subprocess,io,zipfile,re
+          from pathlib import Path
+          from cryptography.hazmat.primitives import hashes,serialization
+          from cryptography.hazmat.primitives.asymmetric import rsa,padding
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          repo=os.environ["GITHUB_REPOSITORY"]
+          branch=os.environ["GITHUB_REF_NAME"]
+          run=os.environ["GITHUB_RUN_ID"]
+          attempt=os.environ["GITHUB_RUN_ATTEMPT"]
+          root=f"transport-integrated/{run}/{attempt}"
+          chat=serialization.load_pem_public_key("-----BEGIN PUBLIC KEY-----\nMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAr38WlYtNzr8LXKkuNOvb\n1vrE6K1arCouAQnTFOsdUuqSzG7Pxr9pQp4CGzOXHw+L1uFs1PTQ0/IfaNH+P+IJ\naRgCu+cD38jGyFA7bocYfHrgtcA7y0BjNZ5as3lR5H+4rkG/MHd0skVRarCKEXrH\nFCHtL6z8b5ZljfGHookc8F7F8JBkuJUhk7YjfIDPrp6ME0A4HhvYnbV15xaymgV7\n+L/rKWgtJDVO4KVaxKFsXZ60KewLCCSELUqCAL0unXpHVsCti2GXu50UmymiWH9p\njd+ImU5+n4oHvGQMwzcn+GueDoz6KmfUyGiQoTTh8E6PFH9PGS40AKNn1+VjwdYl\nVeE/fifDVJ5Tn/bLkIX+QRqg2pboc3yiS6KQ1rbT4TVtUuA9PL2znC6elSK2squf\nhQg9WGE7dBNu6MpJTxjR/0Dt7k5mRx4QU4eCWIKWzaWEm/93R55FDMxV6gvosSgY\nmOzeEatjp+Yzy36JN7i9U7dTKIuoGP0kzPV61Juz1PdLAgMBAAE=\n-----END PUBLIC KEY-----\n".encode())
+          key=rsa.generate_private_key(public_exponent=65537,key_size=3072)
+          def canonical(obj): return json.dumps(obj,sort_keys=True,separators=(",",":")).encode()
+          def b64(b): return base64.b64encode(b).decode()
+          def dec(s): return base64.b64decode(s,validate=True)
+          def sha(b): return hashlib.sha256(b).hexdigest()
+          def oaep(): return padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None)
+          def pss(): return padding.PSS(mgf=padding.MGF1(hashes.SHA256()),salt_length=32)
+          def gh(args,missing=False):
+              p=subprocess.run(["gh","api"]+args,capture_output=True,text=True,timeout=60)
+              if p.returncode:
+                  if missing and "HTTP 404" in p.stderr:return None
+                  raise RuntimeError("GitHub API failure")
+              return p.stdout
+          def publish(name,obj):
+              gh(["--method","PUT",f"repos/{repo}/contents/{root}/{name}","-f","branch="+branch,"-f","message=Synthetic integration POC","-f","content="+b64(canonical(obj))])
+          def main():
+              publish("ready.json",dict(run=run,attempt=attempt,public_key=key.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo).decode()))
+              print("READY",flush=True)
+              deadline=time.monotonic()+300
+              while time.monotonic()<deadline:
+                  raw=gh([f"repos/{repo}/contents/{root}/command.json?ref={branch}","--jq",".content"],True)
+                  if raw is not None: break
+                  time.sleep(10)
+              else: raise TimeoutError()
+              m=json.loads(base64.b64decode(raw))
+              sig=dec(m.pop("signature"))
+              chat.verify(sig,canonical(m),pss(),hashes.SHA256())
+              assert m["run"]==run and m["attempt"]==attempt and m["direction"]=="request" and m["protocol"]=="integrated-v1"
+              assert len(m["chunks"])<=64
+              parts=[]
+              for i,c in enumerate(m["chunks"]):
+                  assert c["index"]==i and re.fullmatch("[0-9a-f]{40}",c["sha"])
+                  raw=base64.b64decode(gh([f"repos/{repo}/git/blobs/{c['sha']}","--jq",".content"]))
+                  assert len(raw)==c["size"]
+                  assert hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==c["sha"]
+                  parts.append(raw)
+              ciphertext=b"".join(parts)
+              assert len(ciphertext)==m["ciphertext_size"] and sha(ciphertext)==m["ciphertext_sha256"]
+              h={k:m[k] for k in ("run","attempt","direction","protocol")}
+              raw=AESGCM(key.decrypt(dec(m["wrapped_key"]),oaep())).decrypt(dec(m["nonce"]),ciphertext,canonical(h))
+              with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                  assert z.testzip() is None
+                  assert z.namelist()==["synthetic-project/README.md","synthetic-project/random.bin"]
+                  original=z.read("synthetic-project/random.bin")
+                  assert len(original)==4096
+              out=io.BytesIO()
+              with zipfile.ZipFile(out,"w",zipfile.ZIP_STORED) as z:
+                  z.writestr("synthetic-project/random.bin",original)
+                  z.writestr("receipt.json",canonical(dict(input_sha256=sha(raw),input_bytes=len(raw),chunks=len(parts))))
+              result=out.getvalue()
+              h=dict(protocol="integrated-v1",run=run,attempt=attempt,direction="response")
+              aes=os.urandom(32); nonce=os.urandom(12)
+              ct=AESGCM(aes).encrypt(nonce,result,canonical(h))
+              response=dict(h,wrapped_key=b64(chat.encrypt(aes,oaep())),nonce=b64(nonce),ciphertext_sha256=sha(ct),ciphertext_size=len(ct))
+              response["signature"]=b64(key.sign(canonical(response),pss(),hashes.SHA256()))
+              p=Path("encrypted-output");p.mkdir()
+              (p/"manifest.json").write_bytes(canonical(response))
+              (p/"payload.enc").write_bytes(ct)
+              print("DECRYPT ZIP REASSEMBLY AND ENCRYPTED RETURN PASS",flush=True)
+          try: main()
+          except Exception as e:
+              print("FAILED",type(e).__name__,flush=True)
+              raise SystemExit(1)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: integrated-synthetic-ciphertext
+          path: encrypted-output/
+          retention-days: 1
+          if-no-files-found: error
