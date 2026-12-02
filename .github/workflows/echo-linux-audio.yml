@@ -1,4 +1,4 @@
-name: Echo Linux virtual microphone POC V22R.1 API33 independent native fixture regression
+name: Echo Linux virtual microphone POC V22R.2 API33 independent native fixture regression
 on:
   push:
     branches: [experiment/echo-linux-audio-20261201]
@@ -90,6 +90,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: echo-linux-audio-v22r1-api${{ matrix.api }}
+          name: echo-linux-audio-v22r2-api${{ matrix.api }}
           path: |
             audio-evidence/
