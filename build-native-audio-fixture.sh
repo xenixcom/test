@@ -32,7 +32,8 @@ build() {
   local source="$1" name="$2" stage="$work/$2"
   mkdir -p "$stage/classes" "$stage/dex"
   cp "$root/$source" "$stage/MainActivity.java"
-  javac -source 8 -target 8 -bootclasspath "$platform" -d "$stage/classes" "$stage/MainActivity.java"
+  # Use JDK Java 8 platform symbols for lambda compilation; D8 handles Android desugaring.
+  javac --release 8 -classpath "$platform" -d "$stage/classes" "$stage/MainActivity.java"
   jar cf "$stage/classes.jar" -C "$stage/classes" .
   "$tools/d8" --min-api 23 --lib "$platform" --output "$stage/dex" "$stage/classes.jar"
   "$tools/aapt2" link -I "$platform" --manifest "$work/AndroidManifest.xml" -o "$stage/unsigned.apk"
