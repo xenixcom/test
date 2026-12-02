@@ -1,0 +1,23 @@
+name: Echo iOS audio POC01 host and Simulator inventory
+on:
+  push:
+    branches: [experiment/echo-ios-audio-20261202]
+    paths: ['.github/workflows/echo-ios-audio.yml']
+permissions:
+  contents: read
+concurrency:
+  group: echo-ios-audio
+  cancel-in-progress: false
+jobs:
+  inventory:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inventory host and boot iOS Simulator
+        run: bash -n echo-ios-audio-inventory.sh && bash echo-ios-audio-inventory.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: echo-ios-audio-poc01
+          path: ios-audio-evidence/
