@@ -45,7 +45,7 @@ build() {
   "$tools/aapt2" dump badging "$out/$name.apk"
 }
 build EchoMicActivity.java app-debug
-build EchoWarmupActivity.java app-lifecycle
+build "${ECHO_LIFECYCLE_SOURCE:-EchoWarmupActivity.java}" app-lifecycle
 sha256sum "$out/app-debug.apk" "$out/app-lifecycle.apk"
 # Fail closed if the two distinct APKs do not share a certificate.
 cert() { "$tools/apksigner" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'; }
