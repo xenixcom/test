@@ -11,7 +11,7 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
       - uses: actions/setup-python@v5
         with:
@@ -52,7 +52,7 @@ jobs:
           def main():
               publish("ready.json",dict(run=run,attempt=attempt,public_key=key.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo).decode()))
               print("READY",flush=True)
-              deadline=time.monotonic()+300
+              deadline=time.monotonic()+600
               while time.monotonic()<deadline:
                   raw=gh([f"repos/{repo}/contents/{root}/command.json?ref={branch}","--jq",".content"],True)
                   if raw is not None: break
