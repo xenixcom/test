@@ -1,4 +1,4 @@
-name: Echo Linux virtual microphone POC V22R API33 independent native fixture regression
+name: Echo Linux virtual microphone POC V22R.1 API33 independent native fixture regression
 on:
   push:
     branches: [experiment/echo-linux-audio-20261201]
@@ -54,7 +54,29 @@ jobs:
       - name: Build independent public synthetic audio fixture
         run: |
           set -euxo pipefail
-          sdkmanager --install 'platforms;android-33' 'build-tools;35.0.0'
+          sdk=""
+          manager=""
+          for candidate in "${ANDROID_SDK_ROOT:-}" "${ANDROID_HOME:-}" /usr/local/lib/android/sdk /opt/android-sdk; do
+            [ -n "$candidate" ] && [ -d "$candidate" ] || continue
+            for bin in "$candidate/cmdline-tools/latest/bin/sdkmanager" "$candidate"/cmdline-tools/*/bin/sdkmanager "$candidate/tools/bin/sdkmanager"; do
+              if [ -x "$bin" ]; then sdk="$candidate"; manager="$bin"; break 2; fi
+            done
+          done
+          if [ -z "$manager" ]; then
+            echo "::error::Android SDK command-line tools not found in known SDK locations"
+            exit 127
+          fi
+          export ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          echo "$(dirname "$manager")" >> "$GITHUB_PATH"
+          echo "$sdk/platform-tools" >> "$GITHUB_PATH"
+          echo "$sdk/emulator" >> "$GITHUB_PATH"
+          echo "SDK_ROOT=$sdk SDKMANAGER=$manager"
+          "$manager" --version
+          "$manager" --sdk_root="$sdk" --install 'platforms;android-33' 'build-tools;35.0.0'
+          test -f "$sdk/platforms/android-33/android.jar"
+          test -x "$sdk/build-tools/35.0.0/aapt2"
           bash build-native-audio-fixture.sh
       - name: Boot audio-enabled emulator and record
         uses: reactivecircus/android-emulator-runner@v2
@@ -68,6 +90,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: echo-linux-audio-v22r-api${{ matrix.api }}
+          name: echo-linux-audio-v22r1-api${{ matrix.api }}
           path: |
             audio-evidence/
