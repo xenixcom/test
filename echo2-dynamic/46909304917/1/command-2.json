@@ -1,0 +1,1 @@
+{"run":"46909304917","attempt":"1","sequence":2,"batch":[{"op":"patch","path":"src/views/HomePage.vue","sha256":"39d14020bf95d18799a2b6b7bf50d44587a5a518bf12a9fa19bb38bbe5542dc1","old":"Echo2 Remote Revision 1","new":"Echo2 Dynamic ZIP Probe"},{"op":"build"},{"op":"deploy"},{"op":"http","revision":"Echo2 Dynamic ZIP Probe"},{"op":"screenshot"},{"op":"export"},{"op":"shutdown"}]}
