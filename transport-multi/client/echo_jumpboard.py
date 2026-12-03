@@ -62,10 +62,7 @@ class Jumpboard:
         if self.c.seq!=0 or self.c.pending is not None:
             raise ValueError('fresh session required; durable resume not implemented')
         for seq,op in enumerate(PLAN):
-            cmd={'op':op}
-            if op=='read':cmd['path']=SOURCE
-            if op=='patch':cmd.update(path=SOURCE,sha256=self.c.read_sha,old=OLD,new=NEW)
-            if op=='http':cmd['revision']=NEW
+            cmd=self.c.profile.command(seq,self.c.read_sha)
             result=self.exchange(self.c.request(cmd))
             if not result['ok']:raise RuntimeError('agent operation failed')
             if op in ('screenshot','export'):
