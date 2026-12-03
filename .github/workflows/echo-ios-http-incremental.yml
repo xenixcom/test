@@ -67,6 +67,35 @@ jobs:
           PY
           cd Echo
           npm ci --no-audit --no-fund
+      - name: Patch only pinned test fixture iOS plugin start queue
+        working-directory: Echo
+        run: |
+          export E="$RUNNER_TEMP/echo-ios-http"
+          mkdir -p "$E"
+          python3 - <<'PY'
+          import hashlib,json,os,difflib
+          from pathlib import Path
+          e=Path(os.environ['E'])
+          plugin=Path('node_modules/@cantoo/capacitor-http-server')
+          lock=json.loads(Path('package-lock.json').read_text())['packages']['node_modules/@cantoo/capacitor-http-server']
+          pkg=json.loads((plugin/'package.json').read_text())
+          assert pkg['version']==lock['version']=='1.0.8'
+          assert lock['integrity']=='sha512-mRB0lMwPHMDkWsoFJoRY4udjK5hyD4t47bcYNPbv9omV5p8SqS5UsGZO0nENIg3N416qxkcHbfuArGnq12gS+w=='
+          assert 'GCDWebServer (3.5.4)' in Path('ios/App/Podfile.lock').read_text()
+          p=plugin/'ios/Plugin/HttpServerPlugin.swift'
+          original=p.read_bytes()
+          s=original.decode()
+          anchor='    @objc func start(_ call: CAPPluginCall) {\n'
+          assert s.count(anchor)==1 and 'let server = GCDWebServer()' in s
+          insert='        // Test fixture: first GCDWebServer initialization must run on main.\n        if !Thread.isMainThread {\n            DispatchQueue.main.async { self.start(call) }\n            return\n        }\n        print("ECHO_NATIVE_START_MAIN", Thread.isMainThread)\n'
+          patched=s.replace(anchor,anchor+insert)
+          p.write_text(patched)
+          (e/'native-original.swift').write_bytes(original)
+          (e/'native-start.patch').write_text(''.join(difflib.unified_diff(s.splitlines(True),patched.splitlines(True),fromfile='original',tofile='patched')))
+          evidence={'version':pkg['version'],'integrity':lock['integrity'],'original_sha256':hashlib.sha256(original).hexdigest(),'patched_sha256':hashlib.sha256(p.read_bytes()).hexdigest()}
+          (e/'native-patch.json').write_text(json.dumps(evidence,indent=2))
+          print('ECHO_NATIVE_PATCH',json.dumps(evidence),flush=True)
+          PY
       - name: Same simulator A and B HTTP regression
         working-directory: Echo
         run: |
