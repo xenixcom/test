@@ -57,7 +57,7 @@ jobs:
           replace('>V8 revision</div>','>{{ smokeRevision }}</div>')
           replace("'Content-Type':'application/json'","'Content-Type':'application/json','X-Echo-Smoke-Revision':smokeRevision")
           replace("bodyText: JSON.stringify(request)}); }","bodyText: JSON.stringify(request)}); if (request.path === '/__echo_smoke_stop') setTimeout(() => { void stop(); }, 500); }")
-          replace("onBeforeUnmount(() =>","onMounted(() => { void start(); });\nonBeforeUnmount(() =>")
+          replace("onBeforeUnmount(() =>","onMounted(() => { console.info('ECHO_DIAG mounted; start scheduled'); setTimeout(() => { console.info('ECHO_DIAG delayed trigger'); void start(); }, 12000); });\nonBeforeUnmount(() =>")
           replace("async function start() {","async function start() {\n  console.info('ECHO_DIAG start entered');")
           replace("const result = await HttpServer.start(","console.info('ECHO_DIAG listeners ready');\n    const result = await HttpServer.start(")
           replace("running.value = true; urls.value = result.urls || [];","running.value = true; urls.value = result.urls || []; console.info('ECHO_DIAG start resolved', JSON.stringify(result));")
@@ -92,7 +92,7 @@ jobs:
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b
           python3 -u - <<'PY'
-          import hashlib,json,os,subprocess,time
+          import hashlib,json,os,subprocess,time,re
           from pathlib import Path
           e=Path(os.environ['E'])
           udid=os.environ['UDID']
@@ -147,14 +147,21 @@ jobs:
                   if pred():return
                   time.sleep(1)
               raise TimeoutError('condition not reached')
-          def diagnostic(label,launch):
+          def observe_pid(label,pid):
+              try:
+                  p=subprocess.run(['ps','-p',str(pid),'-o','pid=,stat=,comm='],capture_output=True,text=True,timeout=5)
+                  row={'time':time.time(),'pid':pid,'returncode':p.returncode,'output':p.stdout.strip(),'stderr':p.stderr.strip()}
+              except Exception as exc:
+                  row={'time':time.time(),'pid':pid,'error':repr(exc)}
+              with (e/(label+'-pid.jsonl')).open('a') as f: f.write(json.dumps(row)+'\n')
+          def diagnostic(label,launch,launched_at):
               # Independent, bounded best-effort probes; never mask the original failure.
               probes=[
                   ('screenshot',['xcrun','simctl','io',udid,'screenshot',str(e/(label+'-diagnostic.png'))],60),
                   ('processes',['xcrun','simctl','spawn',udid,'launchctl','list'],60),
                   ('listener',['lsof','-nP','-iTCP:8080','-sTCP:LISTEN'],15),
                   ('native',['xcrun','simctl','spawn',udid,'log','show','--last','5m','--style','compact','--info','--predicate','process == "App" OR eventMessage CONTAINS "ECHO_DIAG" OR eventMessage CONTAINS "GCDWebServer"'],90),
-                  ('crash-reports',['xcrun','simctl','spawn',udid,'ls','-lt','/var/mobile/Library/Logs/CrashReporter'],30)
+                  ('lifecycle',['xcrun','simctl','spawn',udid,'log','show','--last','5m','--style','compact','--info','--predicate','eventMessage CONTAINS[c] "io.ionic.echo" OR (process IN {"SpringBoard","runningboardd","ReportCrash","launchd_sim"} AND eventMessage CONTAINS[c] "'+launch.rsplit(':',1)[-1].strip()+'")'],90)
               ]
               for name,args,timeout in probes:
                   with (e/(label+'-'+name+'.log')).open('w') as log:
@@ -164,6 +171,21 @@ jobs:
                       except Exception as exc:
                           log.write('\n'+repr(exc)+'\n')
                           print('ECHO_DIAG_PROBE_ERROR',label,name,type(exc).__name__,flush=True)
+              roots=[Path.home()/'Library/Logs/DiagnosticReports',Path.home()/'Library/Developer/CoreSimulator/Devices'/udid/'data/Library/Logs/CrashReporter']
+              reports=[]
+              for root in roots:
+                  if not root.is_dir(): continue
+                  for p in root.glob('App*'):
+                      try:
+                          if not p.is_file() or p.stat().st_mtime<launched_at-5 or p.stat().st_size>2*1024*1024: continue
+                          raw=p.read_bytes()
+                          if b'io.ionic.echo' not in raw: continue
+                          target=e/(label+'-crash-'+str(len(reports))+'-'+p.name)
+                          target.write_bytes(raw)
+                          reports.append({'name':p.name,'bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest()})
+                      except OSError as exc:
+                          print('ECHO_DIAG_REPORT_ERROR',type(exc).__name__,flush=True)
+              (e/(label+'-crash-index.json')).write_text(json.dumps(reports))
           results=[]
           for rev in ('A','B'):
               revision='V8 iOS smoke '+rev
@@ -187,13 +209,20 @@ jobs:
               stages['install']=run(['xcrun','simctl','install',udid,str(app)],rev+'-install.log',120)
               installed=Path(sim('get_app_container',udid,bundle,'app'))
               assert all(hashlib.sha256((installed/p).read_bytes()).hexdigest()==h for p,h in hashes.items())
-              launch=sim('launch',udid,bundle)
+              launched_at=time.time()
+              launch=sim('launch','--stdout='+str(e/(rev+'-stdout.log')),'--stderr='+str(e/(rev+'-stderr.log')),udid,bundle)
               (e/(rev+'-launch.txt')).write_text(launch)
               print('ECHO_DIAG_LAUNCH',rev,launch,flush=True)
+              match=re.fullmatch(re.escape(bundle)+r':\s*(\d+)',launch)
+              assert match,launch
+              pid=int(match.group(1))
+              def check_http():
+                  observe_pid(rev,pid)
+                  return curl('/v5',revision,rev+'-get')
               try:
-                  until(lambda:curl('/v5',revision,rev+'-get'),45)
+                  until(check_http,45)
               except Exception:
-                  diagnostic(rev+'-http-failure',launch)
+                  diagnostic(rev+'-http-failure',launch,launched_at)
                   raise
               sim('io',udid,'screenshot',str(e/(rev+'-running.png')))
               assert curl('/__echo_smoke_stop',revision,rev+'-stop')
