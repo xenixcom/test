@@ -41,7 +41,7 @@ jobs:
           attempt=os.environ['GITHUB_RUN_ATTEMPT']
           sid=run+'-'+attempt
           prefix='echo-v82-bridge/'+sid
-          peer=ser.load_pem_public_key("-----BEGIN PUBLIC KEY-----\nMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAtoLtFRRZNLM2E65Gk+YI\nu4hbXS+qPd1k9YdFLynhkXCom1Mas040vCNGrRa4XwO0Iimzp/2mF7Nki7x/7byq\nKLNhztvwlZpcdRFyY8LVETslBbuFNlz9djWOJCItp5xoxJ/4wVr/HIt+no5NoVju\noG97rj19ndYFOwKddF8KJyP5JfwFvlul1kuyb1JJraAYHedd4gc1N/lzg8zknoS7\nOyUf14N2qUoufIrKrnPbfkJYh34TjqTyNaQ//pgCMc+zFWn5tHasFA9AopzsZFpa\nIy7/xOAAlxg0fB/Oo1Qu/8DubZRp4/bbxy34AMd5XAPJzvzvHbgELpRJJLbpJ/u/\nyAHVlDyb11QeAOO0Ksr4cTDJmwx8n3rG5NZPaT6eMdMvRVQmxmB96bhfsEStPAWR\nhPXBhFK8yMoy605U7kCaQAiA58jm+yoZGgmjENT/Pz4PgDbuDoo5sfZEWh8mR6/d\n4Hoju/ruFCQJ0G2ABH87ekN7E37FOhvOy2NcSnJ3NPQJAgMBAAE=\n-----END PUBLIC KEY-----\n".encode())
+          peer=ser.load_pem_public_key("-----BEGIN PUBLIC KEY-----\nMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA0pwGmCEaoZMJgFaYh1W1\n8kZ6tqsHSieodaV8kxHjjgyZep2WSqwmMxRqYQtuojLgE2GkR2SN6bYoUC9wDtGN\nBB0MXrhct/pVORM9zGjbs1QkBZUtyf1VXkVYrZ7J5arAeAhJIowf6WIN1Kr+8Ib4\nwXvm4cT2jj6bmaUQHonDhxID/zReq/NIwHgDGgFsANgBT5Pat16n9hqLEKnU7E3y\naAaj/zmLYiwsuiMblwT/+lzBpzTf8gNWq6ysov/TWnSCSOqYUdCKj0qQh36rB2QT\nZIkNSW1i3AH3EVLj/9LzMHwJInOk3u2rNSbNKxeyP9htZFkAzceFp5FwQ1saAPOp\nRdl0+ta2juBu8Ixiut3owPdUCoKBXiOJdbM+HaBdVosR5EkzbKfkPL77HDCdpuyu\n5uxGiui/6+VdMcXwygjVo0z9d1IX/V+lDJI488WVd6wjmMG4BuQIaZi2V7Dr/4qy\nBz9iBPzZNFvkHiREJfddujwzrhuBssQHrJDF+geFMimZAgMBAAE=\n-----END PUBLIC KEY-----\n".encode())
           keypath=Path(os.environ['RUNNER_TEMP'])/'echo-v82-key.pem'
           def put(name,obj):
               p=subprocess.run(['gh','api','--method','PUT',f'repos/{repo}/contents/{prefix}/{name}','-f','branch='+branch,'-f','message=Echo bridge integration test evidence','-f','content='+base64.b64encode(canon(obj)).decode()],capture_output=True,text=True,timeout=30)
@@ -121,7 +121,7 @@ jobs:
           attempt=os.environ['GITHUB_RUN_ATTEMPT']
           sid=run+'-'+attempt
           prefix='echo-v82-bridge/'+sid
-          peer=ser.load_pem_public_key("-----BEGIN PUBLIC KEY-----\nMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAtoLtFRRZNLM2E65Gk+YI\nu4hbXS+qPd1k9YdFLynhkXCom1Mas040vCNGrRa4XwO0Iimzp/2mF7Nki7x/7byq\nKLNhztvwlZpcdRFyY8LVETslBbuFNlz9djWOJCItp5xoxJ/4wVr/HIt+no5NoVju\noG97rj19ndYFOwKddF8KJyP5JfwFvlul1kuyb1JJraAYHedd4gc1N/lzg8zknoS7\nOyUf14N2qUoufIrKrnPbfkJYh34TjqTyNaQ//pgCMc+zFWn5tHasFA9AopzsZFpa\nIy7/xOAAlxg0fB/Oo1Qu/8DubZRp4/bbxy34AMd5XAPJzvzvHbgELpRJJLbpJ/u/\nyAHVlDyb11QeAOO0Ksr4cTDJmwx8n3rG5NZPaT6eMdMvRVQmxmB96bhfsEStPAWR\nhPXBhFK8yMoy605U7kCaQAiA58jm+yoZGgmjENT/Pz4PgDbuDoo5sfZEWh8mR6/d\n4Hoju/ruFCQJ0G2ABH87ekN7E37FOhvOy2NcSnJ3NPQJAgMBAAE=\n-----END PUBLIC KEY-----\n".encode())
+          peer=ser.load_pem_public_key("-----BEGIN PUBLIC KEY-----\nMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA0pwGmCEaoZMJgFaYh1W1\n8kZ6tqsHSieodaV8kxHjjgyZep2WSqwmMxRqYQtuojLgE2GkR2SN6bYoUC9wDtGN\nBB0MXrhct/pVORM9zGjbs1QkBZUtyf1VXkVYrZ7J5arAeAhJIowf6WIN1Kr+8Ib4\nwXvm4cT2jj6bmaUQHonDhxID/zReq/NIwHgDGgFsANgBT5Pat16n9hqLEKnU7E3y\naAaj/zmLYiwsuiMblwT/+lzBpzTf8gNWq6ysov/TWnSCSOqYUdCKj0qQh36rB2QT\nZIkNSW1i3AH3EVLj/9LzMHwJInOk3u2rNSbNKxeyP9htZFkAzceFp5FwQ1saAPOp\nRdl0+ta2juBu8Ixiut3owPdUCoKBXiOJdbM+HaBdVosR5EkzbKfkPL77HDCdpuyu\n5uxGiui/6+VdMcXwygjVo0z9d1IX/V+lDJI488WVd6wjmMG4BuQIaZi2V7Dr/4qy\nBz9iBPzZNFvkHiREJfddujwzrhuBssQHrJDF+geFMimZAgMBAAE=\n-----END PUBLIC KEY-----\n".encode())
           keypath=Path(os.environ['RUNNER_TEMP'])/'echo-v82-key.pem'
           def put(name,obj):
               p=subprocess.run(['gh','api','--method','PUT',f'repos/{repo}/contents/{prefix}/{name}','-f','branch='+branch,'-f','message=Echo bridge integration test evidence','-f','content='+base64.b64encode(canon(obj)).decode()],capture_output=True,text=True,timeout=30)
@@ -134,7 +134,7 @@ jobs:
                   time.sleep(3)
               raise TimeoutError('mailbox deadline')
           def public(k): return k.public_key().public_bytes(ser.Encoding.PEM,ser.PublicFormat.SubjectPublicKeyInfo).decode()
-          import urllib.request,websocket
+          import urllib.request,websocket,zlib
           key=ser.load_pem_private_key(keypath.read_bytes(),password=None)
           def adb(*args):
               p=subprocess.run(['adb',*args],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=60)
@@ -219,7 +219,9 @@ jobs:
                       for name,args,cwd in [('ionic',['npm','run','build'],project),('capacitor',['npx','cap','sync','android'],project),('gradle',['bash','gradlew','assembleDebug'],project/'android')]:
                           t=time.monotonic()
                           p=subprocess.run(args,cwd=cwd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=420)
-                          result['stages'].append({'name':name,'seconds':round(time.monotonic()-t,2),'exit_code':p.returncode,'log_tail':p.stdout[-16000:]})
+                          log=evidence/('build-'+str(time.time_ns())+'-'+name+'.txt')
+                          log.write_text(p.stdout)
+                          result['stages'].append({'name':name,'seconds':round(time.monotonic()-t,2),'exit_code':p.returncode,'log':log.name,'log_sha256':digest(log.read_bytes())})
                           print('BUILD_STAGE',name,p.returncode,flush=True)
                           if p.returncode: raise RuntimeError(name+' failed')
                   elif op=='export':
@@ -247,7 +249,11 @@ jobs:
                   if not result['ok']: break
               return {'results':results,'ok':len(results)==len(ops) and all(x['ok'] for x in results)}
           def send(seq,obj):
-              put('result-'+str(seq)+'.json',seal(key,peer,header(sid,'runner','chat',seq,'result'),canon(obj)))
+              (evidence/('result-'+str(seq)+'.json')).write_bytes(canon(obj))
+              msg=seal(key,peer,header(sid,'runner','chat',seq,'result-zlib'),zlib.compress(canon(obj),9))
+              if len(canon(msg))>4096: raise ValueError('compact result exceeds 4096 bytes')
+              put('result-'+str(seq)+'.json',msg)
+              print('COMPACT_RESULT',seq,len(canon(msg)),flush=True)
           a=batch([{'op':'status'},{'op':'build'},{'op':'deploy'},{'op':'read','path':'src/views/HomePage.vue'}])
           send(1,a)
           assert a['ok']
@@ -260,7 +266,10 @@ jobs:
           assert a['results'][2]['sha256']!=b['results'][2]['sha256']
           out=Path('bridge-delivery');out.mkdir()
           (out/'ready.json').write_bytes(canon({'session':sid,'public_key':public(key)}))
-          for i,n in enumerate(('Echo.zip','Echo-debug.apk')):
+          with zipfile.ZipFile(evidence/'Echo-logs.zip','w',zipfile.ZIP_DEFLATED) as z:
+              for p in sorted(evidence.iterdir()):
+                  if p.is_file() and (p.name.startswith('build-') or p.name.startswith('result-')): z.write(p,p.name)
+          for i,n in enumerate(('Echo.zip','Echo-debug.apk','Echo-logs.zip')):
               encrypt(evidence/n,out/(n+'.enc'),key,peer,header(sid,'runner','chat',i,'file'))
           print('BRIDGE_DELIVERY_READY',sid,flush=True)
           PY
