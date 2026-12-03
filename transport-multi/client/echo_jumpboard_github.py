@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from echo_multi_client import canon
 from echo_jumpboard import SourcePin, Route
+from echo_project_profile import DEFAULT_PROFILE
 from echo2_integrated_adapter import PLAN, MAX_WIRE, artifact_entries, digest
 
 CHUNK=262144
@@ -25,9 +26,9 @@ class BoundSource:
     tree: str
     def __post_init__(self):
         if not SHA.fullmatch(self.tree):raise ValueError('invalid source tree')
-    def session(self,nonce):
+    def session(self,nonce,profile=DEFAULT_PROFILE):
         if not SID.fullmatch(nonce):raise ValueError('invalid session nonce')
-        return nonce+'-'+digest(canon({'source':asdict(self.source),'tree':self.tree}))[:32]
+        return nonce+'-'+digest(canon({'source':asdict(self.source),'tree':self.tree,'profile':asdict(profile)}))[:32]
     def verify_checkout(self, checkout, deadline):
         def git(*args):
             remaining=deadline-time.monotonic()
@@ -61,14 +62,15 @@ class GHCLI:
         return json.loads(p.stdout)
 
 class GitHubMailbox:
-    def __init__(self, bound, route, branch, nonce, api=None, poll=1):
+    def __init__(self, bound, route, branch, nonce, api=None, poll=1, profile=DEFAULT_PROFILE):
         route.check(bound.source)
         # Local execution can use a matching private source repo as its mailbox;
         # do not place private metadata or payload in a different public repo.
         if route.repository!=bound.source.repository:raise PermissionError('mailbox repository mismatch')
         if not branch or len(branch)>200:raise ValueError('invalid branch')
         self.bound,self.route,self.branch=bound,route,branch
-        self.session=bound.session(nonce);self.root='jumpboard-mailbox/'+self.session
+        self.profile=profile
+        self.session=bound.session(nonce,profile);self.root='jumpboard-mailbox/'+self.session
         self.api=api or GHCLI();self.poll=poll
         self.prefix='repos/'+bound.source.repository
     def call(self,method,path,body,deadline):
@@ -169,7 +171,7 @@ class GitHubBackend:
 
 def serve(box,worker):
     """Use only after local checkout verification and peer key provisioning."""
-    if worker.session!=box.session:raise ValueError('worker source/session mismatch')
+    if worker.session!=box.session or worker.profile!=box.profile:raise ValueError('worker source/session/profile mismatch')
     for seq in range(len(PLAN)+1):
         q=box.get(f'q-{seq}.json',worker.deadline)
         r=worker.respond(q)
