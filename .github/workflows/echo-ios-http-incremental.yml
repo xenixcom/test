@@ -104,12 +104,24 @@ jobs:
                   raise RuntimeError(str(args)+' exit '+str(p.returncode))
               return round(time.monotonic()-t,3)
           def sim(*args):
-              return subprocess.check_output(['xcrun','simctl',*args],text=True,timeout=45).strip()
+              return subprocess.check_output(['xcrun','simctl',*args],text=True,timeout=120).strip()
           def booted(label):
-              raw=sim('list','-j','devices')
-              (e/(label+'-devices.json')).write_text(raw)
-              dev=next(d for v in json.loads(raw)['devices'].values() for d in v if d['udid']==udid)
-              assert dev['state']=='Booted',dev
+              # Only retry the read-only readiness query, never installation or launch.
+              for attempt in range(2):
+                  try:
+                      raw=sim('list','-j','devices','available')
+                  except subprocess.TimeoutExpired:
+                      print('SIM_READY_QUERY_TIMEOUT',label,attempt+1,flush=True)
+                      if attempt==1: raise
+                      time.sleep(5)
+                      continue
+                  (e/(label+'-devices.json')).write_text(raw)
+                  dev=next(d for v in json.loads(raw)['devices'].values() for d in v if d['udid']==udid)
+                  if dev['state']=='Booted':
+                      print('SIM_READY',label,udid,flush=True)
+                      return
+                  if attempt==0: time.sleep(5)
+              raise RuntimeError('simulator not ready: '+label)
           def curl(path,revision,label):
               head=e/(label+'-headers.txt')
               body=e/(label+'-body.json')
@@ -149,7 +161,7 @@ jobs:
               js=[p for p in (app/'public').rglob('*.js') if marker in p.read_bytes()]
               assert js,'built web revision absent'
               hashes={str(p.relative_to(app)):hashlib.sha256(p.read_bytes()).hexdigest() for p in js}
-              stages['install']=run(['xcrun','simctl','install',udid,str(app)],rev+'-install.log',60)
+              stages['install']=run(['xcrun','simctl','install',udid,str(app)],rev+'-install.log',120)
               installed=Path(sim('get_app_container',udid,bundle,'app'))
               assert all(hashlib.sha256((installed/p).read_bytes()).hexdigest()==h for p,h in hashes.items())
               launch=sim('launch',udid,bundle)
