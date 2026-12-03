@@ -1,0 +1,105 @@
+name: Echo historical fixture iOS compatibility regression
+on:
+  push:
+    branches: [experiment/echo-ios-smoke-20261203]
+    paths: ['.github/workflows/echo-ios-smoke.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: echo-ios-smoke
+  cancel-in-progress: false
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Echo-agent-v8
+          run-id: 46168726655
+          github-token: ${{ github.token }}
+          path: historical
+      - name: Verify and unpack public historical fixture
+        run: |
+          python3 - <<'PY'
+          import hashlib, zipfile
+          from pathlib import Path, PurePosixPath
+          p=Path('historical/Echo.zip')
+          assert hashlib.sha256(p.read_bytes()).hexdigest()=='08869aecd4a68201fc074f8f1ca70a8452e8f8367c9bd5aa27ba0a19c72248fc'
+          with zipfile.ZipFile(p) as z:
+              assert z.testzip() is None
+              for n in z.namelist():
+                  q=PurePosixPath(n)
+                  assert q.parts[0]=='Echo' and not q.is_absolute() and '..' not in q.parts
+              z.extractall('.')
+          PY
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Add matching Capacitor iOS platform
+        working-directory: Echo
+        run: |
+          node -v
+          xcodebuild -version
+          pod --version
+          npm ci --no-audit --no-fund
+          npm install --save-exact @capacitor/ios@8.6.3 --no-audit --no-fund
+          npm run build
+          npx cap add ios --packagemanager CocoaPods
+          npx cap sync ios
+      - name: Build and launch on available iPhone simulator
+        working-directory: Echo
+        run: |
+          mkdir -p "$RUNNER_TEMP/echo-ios-evidence"
+          xcrun simctl list -j devices available > "$RUNNER_TEMP/echo-ios-evidence/devices.json"
+          UDID="$(python3 - "$RUNNER_TEMP/echo-ios-evidence/devices.json" <<'PY'
+          import json,sys
+          for runtime,entries in sorted(json.load(open(sys.argv[1]))['devices'].items(),reverse=True):
+              for device in entries:
+                  if 'iOS' in runtime and device['name'].startswith('iPhone') and device.get('isAvailable') and device['state']=='Shutdown':
+                      print(device['udid'])
+                      raise SystemExit(0)
+          raise SystemExit('No available iPhone simulator')
+          PY
+          )"
+          echo "$UDID" > "$RUNNER_TEMP/echo-ios-evidence/udid.txt"
+          trap 'xcrun simctl shutdown "$UDID" || true' EXIT
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          set -o pipefail
+          xcodebuild -workspace ios/App/App.xcworkspace -scheme App -configuration Debug -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath "$RUNNER_TEMP/EchoDerived" CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$RUNNER_TEMP/echo-ios-evidence/xcodebuild.log"
+          APP="$RUNNER_TEMP/EchoDerived/Build/Products/Debug-iphonesimulator/App.app"
+          test -d "$APP"
+          /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")" = io.ionic.echo
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch "$UDID" io.ionic.echo | tee "$RUNNER_TEMP/echo-ios-evidence/launch.txt"
+          sleep 5
+          xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/echo-ios-evidence/screenshot.png"
+          xcrun simctl spawn "$UDID" launchctl list > "$RUNNER_TEMP/echo-ios-evidence/processes.txt"
+          grep -F io.ionic.echo "$RUNNER_TEMP/echo-ios-evidence/processes.txt"
+          echo ECHO_IOS_LAUNCH_PASS
+      - name: Export generated platform source
+        if: success()
+        working-directory: Echo
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile
+          out=Path(__import__('os').environ['RUNNER_TEMP'])/'echo-ios-evidence'/'echo-ios-platform.zip'
+          with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as z:
+              for p in [Path('package.json'),Path('package-lock.json'),*Path('ios').rglob('*')]:
+                  if not p.is_file() or p.is_symlink(): continue
+                  if any(x in ('Pods','build','DerivedData','xcuserdata','public','.git') for x in p.parts): continue
+                  if p.name=='.DS_Store' or p.suffix in ('.p12','.mobileprovision'): continue
+                  z.write(p,p.as_posix())
+          print('ECHO_IOS_SOURCE_EXPORT',out.stat().st_size)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: echo-ios-smoke-${{ github.run_id }}
+          path: ${{ runner.temp }}/echo-ios-evidence/
+          if-no-files-found: warn
+          retention-days: 7
