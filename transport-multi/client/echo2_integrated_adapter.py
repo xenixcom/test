@@ -5,10 +5,8 @@ from echo_file_transport import encrypt, decrypt
 from contextlib import redirect_stdout, redirect_stderr
 from echo_multi_client import canon, header, seal, unseal
 
-PLAN = ("status","build","deploy","read","patch","build","deploy","http","screenshot","export","shutdown")
-SOURCE = "src/views/HomePage.vue"
-OLD = "Echo2 Remote Revision 1"
-NEW = "Echo2 Encrypted Adapter Probe"
+from echo_project_profile import PLAN, DEFAULT_PROFILE
+SOURCE, OLD, NEW = DEFAULT_PROFILE.source, DEFAULT_PROFILE.old, DEFAULT_PROFILE.new
 MAX_REQUEST = 8192
 MAX_RESULT = 131072
 MAX_WIRE = 180000
@@ -29,20 +27,13 @@ def decode(key, peer, expected, msg, limit):
     if not isinstance(obj,dict) or canon(obj)!=raw: raise ValueError("invalid object")
     return obj
 
-def validate(cmd, seq, read_sha):
-    op=PLAN[seq]
-    expected={"op":op}
-    if op=="read": expected["path"]=SOURCE
-    elif op=="patch":
-        if not isinstance(read_sha,str) or not re.fullmatch("[0-9a-f]{64}",read_sha):
-            raise ValueError("missing source hash")
-        expected.update(path=SOURCE,sha256=read_sha,old=OLD,new=NEW)
-    elif op=="http": expected["revision"]=NEW
-    if cmd!=expected: raise ValueError("operation outside fixed public fixture plan")
+def validate(cmd, seq, read_sha, profile=DEFAULT_PROFILE):
+    if cmd!=profile.command(seq,read_sha): raise ValueError("operation outside configured fixture plan")
 
 class Peer:
-    def __init__(self, session, key, peer, ttl=1200, clock=time.monotonic):
+    def __init__(self, session, key, peer, ttl=1200, clock=time.monotonic, profile=DEFAULT_PROFILE):
         self.session,self.key,self.peer=session,key,peer
+        self.profile=profile
         self.clock,self.deadline=clock,clock()+ttl
         self.seq=0
         self.previous=None
@@ -73,7 +64,7 @@ class Controller(Peer):
         self.alive()
         if self.pending is not None or self.closed or self.failed or self.seq>=len(PLAN):
             raise ValueError("not ready")
-        validate(cmd,self.seq,self.read_sha)
+        validate(cmd,self.seq,self.read_sha,self.profile)
         obj={"cmd":cmd,"prior":digest(self.previous) if self.previous else None}
         self.pending=bounded(seal(self.key,self.peer,self.h("chat","runner","agent-command"),canon(obj)))
         self.retries=0
@@ -116,7 +107,7 @@ class Worker(Peer):
         obj=decode(self.key,self.peer,self.h("chat","runner","agent-command"),msg,MAX_REQUEST)
         if set(obj)!={"cmd","prior"} or obj["prior"]!=(digest(self.previous) if self.previous else None):
             raise ValueError("prior result binding mismatch")
-        validate(obj["cmd"],self.seq,self.read_sha)
+        validate(obj["cmd"],self.seq,self.read_sha,self.profile)
         self.poisoned=True # fail closed if execution/sealing fails; never rerun implicitly
         self.executions+=1
         try:
