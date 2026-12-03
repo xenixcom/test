@@ -1,0 +1,180 @@
+name: Echo public historical iOS HTTP and incremental regression
+on:
+  push:
+    branches: [experiment/echo-ios-http-incremental-20261203]
+    paths: ['.github/workflows/echo-ios-http-incremental.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: echo-ios-http-incremental
+  cancel-in-progress: false
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Echo-agent-v8
+          run-id: 46168726655
+          github-token: ${{ github.token }}
+          path: historical
+      - uses: actions/download-artifact@v4
+        with:
+          name: echo-ios-smoke-47064989138
+          run-id: 47064989138
+          github-token: ${{ github.token }}
+          path: platform
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Restore tested public fixture and add test-only HTTP trigger
+        run: |
+          python3 - <<'PY'
+          import hashlib,zipfile
+          from pathlib import Path,PurePosixPath
+          def unpack(p,dest,prefix):
+              with zipfile.ZipFile(p) as z:
+                  assert z.testzip() is None
+                  for n in z.namelist():
+                      q=PurePosixPath(n)
+                      assert not q.is_absolute() and '..' not in q.parts
+                      assert q.parts[0] in prefix
+                  z.extractall(dest)
+          p=Path('historical/Echo.zip')
+          assert hashlib.sha256(p.read_bytes()).hexdigest()=='08869aecd4a68201fc074f8f1ca70a8452e8f8367c9bd5aa27ba0a19c72248fc'
+          unpack(p,'.',{'Echo'})
+          unpack('platform/echo-ios-platform.zip','Echo',{'ios','package.json','package-lock.json'})
+          p=Path('Echo/src/views/HomePage.vue')
+          s=p.read_text()
+          def replace(a,b):
+              global s
+              assert s.count(a)==1,a
+              s=s.replace(a,b)
+          replace("ref, onBeforeUnmount","ref, onMounted, onBeforeUnmount")
+          replace("const running = ref(false)","const smokeRevision = 'V8 iOS smoke A';\nconst running = ref(false)")
+          replace('>V8 revision</div>','>{{ smokeRevision }}</div>')
+          replace("'Content-Type':'application/json'","'Content-Type':'application/json','X-Echo-Smoke-Revision':smokeRevision")
+          replace("bodyText: JSON.stringify(request)}); }","bodyText: JSON.stringify(request)}); if (request.path === '/__echo_smoke_stop') setTimeout(() => { void stop(); }, 500); }")
+          replace("onBeforeUnmount(() =>","onMounted(() => { void start(); });\nonBeforeUnmount(() =>")
+          p.write_text(s)
+          print('ECHO_TEST_ONLY_TRIGGER_READY')
+          PY
+          cd Echo
+          npm ci --no-audit --no-fund
+      - name: Same simulator A and B HTTP regression
+        working-directory: Echo
+        run: |
+          set -euo pipefail
+          E="$RUNNER_TEMP/echo-ios-http"
+          mkdir -p "$E"
+          export E
+          xcodebuild -version | tee "$E/xcode-version.txt"
+          xcrun simctl list -j devices available > "$E/devices.json"
+          UDID="$(python3 - "$E/devices.json" <<'PY'
+          import json,sys
+          for runtime,entries in sorted(json.load(open(sys.argv[1]))['devices'].items(),reverse=True):
+              for device in entries:
+                  if 'iOS' in runtime and device['name'].startswith('iPhone') and device.get('isAvailable') and device['state']=='Shutdown':
+                      print(device['udid'])
+                      raise SystemExit(0)
+          raise SystemExit('No available simulator')
+          PY
+          )"
+          export UDID
+          echo "$UDID" > "$E/udid.txt"
+          trap 'xcrun simctl shutdown "$UDID" || true' EXIT
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          python3 -u - <<'PY'
+          import hashlib,json,os,subprocess,time
+          from pathlib import Path
+          e=Path(os.environ['E'])
+          udid=os.environ['UDID']
+          derived=Path(os.environ['RUNNER_TEMP'])/'EchoDerived'
+          app=derived/'Build/Products/Debug-iphonesimulator/App.app'
+          src=Path('src/views/HomePage.vue')
+          def run(args,log,timeout=600):
+              t=time.monotonic()
+              with (e/log).open('w') as f:
+                  p=subprocess.run(args,stdout=f,stderr=subprocess.STDOUT,text=True,timeout=timeout)
+              if p.returncode:
+                  print((e/log).read_text(errors='replace')[-12000:],flush=True)
+                  raise RuntimeError(str(args)+' exit '+str(p.returncode))
+              return round(time.monotonic()-t,3)
+          def sim(*args):
+              return subprocess.check_output(['xcrun','simctl',*args],text=True,timeout=45).strip()
+          def booted(label):
+              raw=sim('list','-j','devices')
+              (e/(label+'-devices.json')).write_text(raw)
+              dev=next(d for v in json.loads(raw)['devices'].values() for d in v if d['udid']==udid)
+              assert dev['state']=='Booted',dev
+          def curl(path,revision,label):
+              head=e/(label+'-headers.txt')
+              body=e/(label+'-body.json')
+              p=subprocess.run(['curl','--noproxy','*','-fsS','--connect-timeout','1','--max-time','3','-D',str(head),'-o',str(body),'http://127.0.0.1:8080'+path],capture_output=True,text=True)
+              if p.returncode: return False
+              headers={k.lower().strip():v.strip() for line in head.read_text().splitlines() if ':' in line for k,v in [line.split(':',1)]}
+              assert headers.get('x-echo-smoke-revision')==revision,headers
+              data=json.loads(body.read_text())
+              assert data['method']=='GET' and data['path']==path,data
+              return True
+          def closed():
+              p=subprocess.run(['curl','--noproxy','*','-sS','--connect-timeout','1','--max-time','2','-o','/dev/null','http://127.0.0.1:8080/v5'],capture_output=True)
+              return p.returncode==7
+          def until(pred,timeout):
+              end=time.monotonic()+timeout
+              while time.monotonic()<end:
+                  if pred():return
+                  time.sleep(1)
+              raise TimeoutError('condition not reached')
+          results=[]
+          for rev in ('A','B'):
+              revision='V8 iOS smoke '+rev
+              booted(rev+'-before')
+              if rev=='B':
+                  s=src.read_text()
+                  assert s.count('V8 iOS smoke A')==1
+                  src.write_text(s.replace('V8 iOS smoke A',revision))
+              assert closed(),'port 8080 occupied before launch'
+              stages={}
+              stages['web']=run(['npm','run','build'],rev+'-web.log')
+              stages['capacitor']=run(['npx','cap','sync' if rev=='A' else 'copy','ios'],rev+'-cap.log')
+              stages['xcode']=run(['xcodebuild','-workspace','ios/App/App.xcworkspace','-scheme','App','-configuration','Debug','-destination','platform=iOS Simulator,id='+udid,'-derivedDataPath',str(derived),'CODE_SIGNING_ALLOWED=NO','build'],rev+'-xcode.log')
+              assert app.is_dir()
+              bundle=subprocess.check_output(['/usr/libexec/PlistBuddy','-c','Print CFBundleIdentifier',str(app/'Info.plist')],text=True).strip()
+              assert bundle=='io.ionic.echo'
+              marker=revision.encode()
+              js=[p for p in (app/'public').rglob('*.js') if marker in p.read_bytes()]
+              assert js,'built web revision absent'
+              hashes={str(p.relative_to(app)):hashlib.sha256(p.read_bytes()).hexdigest() for p in js}
+              stages['install']=run(['xcrun','simctl','install',udid,str(app)],rev+'-install.log',60)
+              installed=Path(sim('get_app_container',udid,bundle,'app'))
+              assert all(hashlib.sha256((installed/p).read_bytes()).hexdigest()==h for p,h in hashes.items())
+              launch=sim('launch',udid,bundle)
+              (e/(rev+'-launch.txt')).write_text(launch)
+              until(lambda:curl('/v5',revision,rev+'-get'),45)
+              sim('io',udid,'screenshot',str(e/(rev+'-running.png')))
+              assert curl('/__echo_smoke_stop',revision,rev+'-stop')
+              until(closed,20)
+              # Stop must close the listener while the application remains alive.
+              procs=sim('spawn',udid,'launchctl','list')
+              (e/(rev+'-processes.txt')).write_text(procs)
+              assert bundle in procs,'app not alive after stop'
+              sim('io',udid,'screenshot',str(e/(rev+'-stopped.png')))
+              booted(rev+'-after')
+              sim('terminate',udid,bundle)
+              results.append({'revision':revision,'udid':udid,'stages':stages,'web_hashes':hashes,'launch':launch,'http_get':True,'http_stop':True,'port_closed':True})
+              (e/'results.json').write_text(json.dumps(results,indent=2))
+              print('ECHO_IOS_HTTP_PASS',rev,stages,flush=True)
+          assert results[0]['web_hashes']!=results[1]['web_hashes']
+          print('ECHO_IOS_INCREMENTAL_PASS',udid,flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: echo-ios-http-incremental-${{ github.run_id }}
+          path: ${{ runner.temp }}/echo-ios-http/
+          retention-days: 7
+          if-no-files-found: warn
