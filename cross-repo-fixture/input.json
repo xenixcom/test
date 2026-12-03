@@ -1,0 +1,7 @@
+{
+  "purpose": "Public-disclosable synthetic fixture for Echo jumpboard integration testing",
+  "files": {
+    "__main__.py": "def main():\n    print('echo-fixture-revision-A')\n\nif __name__ == '__main__':\n    main()\n",
+    "README.txt": "Synthetic disposable Echo transport test project. No product code or credentials.\n"
+  }
+}

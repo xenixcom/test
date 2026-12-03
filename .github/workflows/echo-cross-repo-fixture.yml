@@ -1,0 +1,85 @@
+name: Echo cross-repository synthetic fixture integration
+on:
+  push:
+    branches: [experiment/echo-cross-repo-fixture-20261203]
+    paths: ['.github/workflows/echo-cross-repo-fixture.yml']
+permissions:
+  contents: write
+concurrency:
+  group: echo-cross-repo-fixture-20261203
+  cancel-in-progress: false
+jobs:
+  bridge-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate imported fixture and exercise dynamic patch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import base64, hashlib, json, os, pathlib, re, subprocess, time, zipapp
+          branch = 'experiment/echo-cross-repo-fixture-20261203'
+          run, attempt = os.environ['GITHUB_RUN_ID'], os.environ['GITHUB_RUN_ATTEMPT']
+          prefix = 'cross-repo-fixture/' + run + '-' + attempt
+          api = 'repos/xenixcom/test/contents/'
+          def sha(b): return hashlib.sha256(b).hexdigest()
+          def publish(name, obj):
+              b = base64.b64encode(json.dumps(obj, sort_keys=True).encode()).decode()
+              subprocess.run(['gh','api','--method','PUT',api+prefix+'/'+name,'-f','branch='+branch,'-f','message=Echo synthetic fixture evidence','-f','content='+b],check=True,timeout=25,stdout=subprocess.DEVNULL)
+          raw = pathlib.Path('cross-repo-fixture/input.json').read_bytes()
+          assert hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\x00'+raw).hexdigest() == '79e07ca04c67f1f9938e15f4948bd9c632f08d0c'
+          fixture = json.loads(raw)
+          assert set(fixture['files']) == {'__main__.py','README.txt'}
+          project = pathlib.Path('synthetic-project')
+          project.mkdir()
+          for name, content in fixture['files'].items():
+              (project/name).write_text(content, encoding='utf-8')
+          p = project/'__main__.py'
+          before = p.read_bytes()
+          evidence = pathlib.Path('synthetic-evidence')
+          evidence.mkdir()
+          def build(name):
+              target = evidence/(name+'.pyz')
+              zipapp.create_archive(project,target)
+              output = subprocess.check_output(['python3',str(target)],timeout=10,text=True).strip()
+              return {'sha256':sha(target.read_bytes()),'output':output}
+          a = build('before')
+          assert a['output'] == 'echo-fixture-revision-A'
+          ready = {'run':run,'attempt':attempt,'fixture_blob':'79e07ca04c67f1f9938e15f4948bd9c632f08d0c','source_sha256':sha(before),'content':before.decode(),'build':a}
+          publish('ready.json',ready)
+          print('READY',json.dumps(ready),flush=True)
+          deadline = time.monotonic()+160
+          cmd = None
+          while time.monotonic()<deadline:
+              r = subprocess.run(['gh','api',api+prefix+'/command.json?ref='+branch,'--jq','.content'],capture_output=True,text=True,timeout=15)
+              if r.returncode==0:
+                  cmd=json.loads(base64.b64decode(r.stdout))
+                  break
+              if 'HTTP 404' not in r.stderr: raise RuntimeError('command read failed')
+              time.sleep(3)
+          assert cmd is not None, 'command deadline'
+          assert set(cmd)=={'run','attempt','source_sha256','old','new'}
+          assert cmd['run']==run and cmd['attempt']==attempt and cmd['source_sha256']==sha(p.read_bytes())
+          assert cmd['old']=='echo-fixture-revision-A' and re.fullmatch(r'echo-fixture-revision-[A-Z0-9]{1,12}',cmd['new']) and cmd['new']!=cmd['old']
+          assert before.decode().count(cmd['old'])==1
+          p.write_text(before.decode().replace(cmd['old'],cmd['new'],1),encoding='utf-8')
+          b = build('after')
+          assert b['output']==cmd['new'] and a['sha256']!=b['sha256']
+          for file in project.iterdir():
+              (evidence/file.name).write_bytes(file.read_bytes())
+          report={'run':run,'attempt':attempt,'input_blob':ready['fixture_blob'],'before_source_sha256':sha(before),'after_source_sha256':sha(p.read_bytes()),'before':a,'after':b,'result':'PASS'}
+          (evidence/'report.json').write_text(json.dumps(report,sort_keys=True))
+          publish('result.json',report)
+          print('CROSS_REPO_FIXTURE_PASS',json.dumps(report),flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: echo-cross-repo-synthetic-${{ github.run_id }}-${{ github.run_attempt }}
+          path: synthetic-evidence/
+          retention-days: 1
+          if-no-files-found: error
