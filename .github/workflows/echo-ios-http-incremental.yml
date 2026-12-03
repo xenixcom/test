@@ -58,6 +58,10 @@ jobs:
           replace("'Content-Type':'application/json'","'Content-Type':'application/json','X-Echo-Smoke-Revision':smokeRevision")
           replace("bodyText: JSON.stringify(request)}); }","bodyText: JSON.stringify(request)}); if (request.path === '/__echo_smoke_stop') setTimeout(() => { void stop(); }, 500); }")
           replace("onBeforeUnmount(() =>","onMounted(() => { void start(); });\nonBeforeUnmount(() =>")
+          replace("async function start() {","async function start() {\n  console.info('ECHO_DIAG start entered');")
+          replace("const result = await HttpServer.start(","console.info('ECHO_DIAG listeners ready');\n    const result = await HttpServer.start(")
+          replace("running.value = true; urls.value = result.urls || [];","running.value = true; urls.value = result.urls || []; console.info('ECHO_DIAG start resolved', JSON.stringify(result));")
+          replace("} catch(err) { error.value = String(err); await clearListeners(); }","} catch(err) { error.value = String(err); console.error('ECHO_DIAG start failed', String(err)); await clearListeners(); }")
           p.write_text(s)
           print('ECHO_TEST_ONLY_TRIGGER_READY')
           PY
@@ -126,6 +130,8 @@ jobs:
               head=e/(label+'-headers.txt')
               body=e/(label+'-body.json')
               p=subprocess.run(['curl','--noproxy','*','-fsS','--connect-timeout','1','--max-time','3','-D',str(head),'-o',str(body),'http://127.0.0.1:8080'+path],capture_output=True,text=True)
+              with (e/(label+'-curl.log')).open('a') as f:
+                  f.write(json.dumps({'time':time.time(),'returncode':p.returncode,'stderr':p.stderr})+'\n')
               if p.returncode: return False
               headers={k.lower().strip():v.strip() for line in head.read_text().splitlines() if ':' in line for k,v in [line.split(':',1)]}
               assert headers.get('x-echo-smoke-revision')==revision,headers
@@ -141,6 +147,23 @@ jobs:
                   if pred():return
                   time.sleep(1)
               raise TimeoutError('condition not reached')
+          def diagnostic(label,launch):
+              # Independent, bounded best-effort probes; never mask the original failure.
+              probes=[
+                  ('screenshot',['xcrun','simctl','io',udid,'screenshot',str(e/(label+'-diagnostic.png'))],60),
+                  ('processes',['xcrun','simctl','spawn',udid,'launchctl','list'],60),
+                  ('listener',['lsof','-nP','-iTCP:8080','-sTCP:LISTEN'],15),
+                  ('native',['xcrun','simctl','spawn',udid,'log','show','--last','5m','--style','compact','--info','--predicate','process == "App" OR eventMessage CONTAINS "ECHO_DIAG" OR eventMessage CONTAINS "GCDWebServer"'],90),
+                  ('crash-reports',['xcrun','simctl','spawn',udid,'ls','-lt','/var/mobile/Library/Logs/CrashReporter'],30)
+              ]
+              for name,args,timeout in probes:
+                  with (e/(label+'-'+name+'.log')).open('w') as log:
+                      try:
+                          p=subprocess.run(args,stdout=log,stderr=subprocess.STDOUT,timeout=timeout)
+                          print('ECHO_DIAG_PROBE',label,name,p.returncode,flush=True)
+                      except Exception as exc:
+                          log.write('\n'+repr(exc)+'\n')
+                          print('ECHO_DIAG_PROBE_ERROR',label,name,type(exc).__name__,flush=True)
           results=[]
           for rev in ('A','B'):
               revision='V8 iOS smoke '+rev
@@ -166,7 +189,12 @@ jobs:
               assert all(hashlib.sha256((installed/p).read_bytes()).hexdigest()==h for p,h in hashes.items())
               launch=sim('launch',udid,bundle)
               (e/(rev+'-launch.txt')).write_text(launch)
-              until(lambda:curl('/v5',revision,rev+'-get'),45)
+              print('ECHO_DIAG_LAUNCH',rev,launch,flush=True)
+              try:
+                  until(lambda:curl('/v5',revision,rev+'-get'),45)
+              except Exception:
+                  diagnostic(rev+'-http-failure',launch)
+                  raise
               sim('io',udid,'screenshot',str(e/(rev+'-running.png')))
               assert curl('/__echo_smoke_stop',revision,rev+'-stop')
               until(closed,20)
